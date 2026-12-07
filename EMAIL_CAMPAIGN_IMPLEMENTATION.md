@@ -46,3 +46,12 @@ The modified TypeScript/TSX files passed TypeScript transpilation syntax checks.
 - The campaign footer and default announcement direct support requests to `midnightamapiano@yahoo.com`.
 - Campaigns continue to use the existing `EMAIL_FROM` sender configuration shared with OTP. `server/otp.ts` is unchanged.
 - No campaign email is sent during development or ZIP preparation.
+
+
+## Extras campaign recipients
+
+- Added a separate selectable `Extras` group using the account labels and email addresses supplied by the administrator.
+- Extras contacts are static campaign-only recipients in `server/extras-campaign-recipients.ts`; they are not inserted into the Neon users table and do not create application accounts.
+- The existing current-client and Legacy Supabase Clients groups remain separate.
+- The default subject and message now introduce Mid-Ama Promo, link to `https://midamapromo.co.za` for Terms & Conditions/platform information, and link directly to `https://dashboard.midamapromo.co.za/register` for signup.
+- No email is sent by adding these contacts or preparing this source update. Review the recipient list and send a test before launching the campaign.

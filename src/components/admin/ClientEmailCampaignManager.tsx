@@ -2,16 +2,24 @@ import React, { useEffect, useMemo, useState } from 'react';
 import { AlertCircle, CheckCircle2, Eye, History, Mail, RefreshCw, Search, Send, ShieldCheck, Users } from 'lucide-react';
 import { api, EmailCampaignHistoryItem, EmailCampaignRecipientView } from '../../services/api';
 
-const DEFAULT_SUBJECT = 'Important: Your Mid-Ama Promo Account Requires Re-registration';
-const DEFAULT_MESSAGE = `We are making changes to the Mid-Ama Promo client portal. To regain access to your dashboard, you are required to register again.
+const DEFAULT_SUBJECT = 'Having trouble releasing your music? Try Mid-Ama Promo';
+const DEFAULT_MESSAGE = `Hello,
 
-Please note that your previously distributed releases have NOT been removed from digital streaming platforms (DSPs). Your music remains available on the platforms where it was already distributed.
+If you have been struggling to get your music released through your current distribution platform, Mid Ama Distribution, or have been experiencing repeated rejections of your release submissions, we would like to introduce you to another option.
 
-If you previously had a catalogue with Mid-Ama Promo, your existing catalogue records will gradually and automatically reappear in your dashboard as records are restored. This process may take some time.
+Mid-Ama Promo offers a straightforward release submission process designed to make submitting your music easier. The platform is focused on keeping rejection rates low by helping artists provide the required release information correctly.
 
-You do NOT need to resubmit music that has already been distributed. Please do not create duplicate release submissions for music that is already live.
+You can review the Terms & Conditions and platform information here:
+https://midamapromo.co.za
 
-If you need assistance with re-registration or your account, contact Mid-Ama Promo at midnightamapiano@yahoo.com.`;
+Ready to get started? Register directly here:
+https://dashboard.midamapromo.co.za/register
+
+We encourage you to review the platform's requirements and Terms & Conditions before submitting. Please note that all releases remain subject to platform review and distribution requirements.
+
+Kind regards,
+Mid-Ama Promo Support`;
+
 
 export const ClientEmailCampaignManager: React.FC = () => {
   const [recipients, setRecipients] = useState<EmailCampaignRecipientView[]>([]);
@@ -47,13 +55,15 @@ export const ClientEmailCampaignManager: React.FC = () => {
     `${r.name} ${r.email} ${r.status}`.toLowerCase().includes(search.toLowerCase().trim())
   ), [recipients, search]);
 
-  const currentFilteredRecipients = filteredRecipients.filter(r => r.group !== 'legacy');
+  const currentFilteredRecipients = filteredRecipients.filter(r => r.group === 'current' || !r.group);
   const legacyFilteredRecipients = filteredRecipients.filter(r => r.group === 'legacy');
+  const extrasFilteredRecipients = filteredRecipients.filter(r => r.group === 'extras');
   const allFilteredSelected = filteredRecipients.length > 0 && filteredRecipients.every(r => selected.includes(r.id));
   const previewRecipient = recipients.find(r => selected.includes(r.id));
   const allLegacySelected = legacyFilteredRecipients.length > 0 && legacyFilteredRecipients.every(r => selected.includes(r.id));
-  const toggleAllGroup = (group: 'current' | 'legacy') => {
-    const groupRecipients = filteredRecipients.filter(r => group === 'legacy' ? r.group === 'legacy' : r.group !== 'legacy');
+  const allExtrasSelected = extrasFilteredRecipients.length > 0 && extrasFilteredRecipients.every(r => selected.includes(r.id));
+  const toggleAllGroup = (group: 'current' | 'legacy' | 'extras') => {
+    const groupRecipients = filteredRecipients.filter(r => group === 'current' ? (r.group === 'current' || !r.group) : r.group === group);
     const ids = groupRecipients.map(r => r.id);
     const allSelected = ids.length > 0 && ids.every(id => selected.includes(id));
     setSelected(current => allSelected ? current.filter(id => !ids.includes(id)) : [...new Set([...current, ...ids])]);
@@ -140,9 +150,20 @@ export const ClientEmailCampaignManager: React.FC = () => {
                   <span className="text-[9px] uppercase rounded px-1.5 py-1 text-amber-300 bg-amber-950/40">Legacy</span>
                 </label>
               ))}
+              <div className="px-2 py-2 bg-neutral-800/50 flex items-center justify-between gap-2">
+                <strong className="text-[11px] uppercase tracking-wide text-neutral-200">Extras ({extrasFilteredRecipients.length})</strong>
+                <button type="button" onClick={() => toggleAllGroup('extras')} className="text-[10px] text-red-300 hover:text-red-200">{allExtrasSelected ? 'Clear Extras' : 'Select all Extras'}</button>
+              </div>
+              {extrasFilteredRecipients.map(r => (
+                <label key={r.id} className="flex items-center gap-3 px-2 py-3 border-b border-neutral-800/70 hover:bg-neutral-800/30 cursor-pointer">
+                  <input type="checkbox" checked={selected.includes(r.id)} onChange={() => toggleRecipient(r.id)} className="accent-red-600" />
+                  <span className="min-w-0 flex-1"><span className="block text-xs text-white truncate">{r.name}</span><span className="block text-[10px] text-neutral-500 truncate">{r.email}</span></span>
+                  <span className="text-[9px] uppercase rounded px-1.5 py-1 text-sky-300 bg-sky-950/40">Extras</span>
+                </label>
+              ))}
             </>}
           </div>
-          <p className="text-[10px] text-neutral-500">Current accounts and the separate Legacy Supabase Clients list are campaign recipients only. Legacy addresses are not registered as application accounts.</p>
+          <p className="text-[10px] text-neutral-500">Current registered clients, Legacy Supabase Clients, and Extras are separate recipient groups. Legacy and Extras contacts are campaign-only and are not registered as application accounts.</p>
         </section>
 
         <section className="rounded-2xl border border-neutral-800 bg-neutral-900/40 p-4 space-y-3">

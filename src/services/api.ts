@@ -14,7 +14,7 @@ export interface EmailCampaignRecipientView {
   email: string;
   name: string;
   status: string;
-  group?: 'current' | 'legacy';
+  group?: 'current' | 'legacy' | 'extras';
 }
 
 export interface EmailCampaignHistoryItem {

@@ -33,6 +33,7 @@ import type {
 import { sendNotification, sendAdminReleaseEmail, sendAdminEnquiryEmail, sendAdminTakedownEmail, sendAdminVevoApplicationEmail, sendAdminVideoSubmissionEmail, sendVideoSubmissionStatusEmail, sendAnnouncementBatch } from './mailer.ts';
 import { requestEmailOtp, verifyEmailOtp } from './otp.ts';
 import { LEGACY_SUPABASE_CLIENT_EMAILS } from './legacy-client-emails.ts';
+import { EXTRAS_CAMPAIGN_RECIPIENTS } from './extras-campaign-recipients.ts';
 import {
   remotePersistenceConfigured,
   remoteStorageConfigured,
@@ -1912,8 +1913,11 @@ apiRouter.get('/admin/email-campaigns/recipients', authMiddleware, adminOnly, (_
   const legacyRecipients = LEGACY_SUPABASE_CLIENT_EMAILS
     .filter(email => /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email))
     .map(email => ({ id: `legacy:${email.toLowerCase()}`, email, name: email.split('@')[0], status: 'legacy', group: 'legacy' }));
-  // Legacy addresses are campaign-only recipients; they are never inserted into Neon users.
-  res.json({ recipients: [...currentRecipients, ...legacyRecipients] });
+  const extrasRecipients = EXTRAS_CAMPAIGN_RECIPIENTS
+    .filter(contact => /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(contact.email))
+    .map(contact => ({ id: `extras:${contact.email.toLowerCase()}`, email: contact.email, name: contact.name, status: 'extras', group: 'extras' }));
+  // Legacy and Extras addresses are campaign-only; they are never inserted into Neon users.
+  res.json({ recipients: [...currentRecipients, ...legacyRecipients, ...extrasRecipients] });
 });
 
 apiRouter.get('/admin/email-campaigns', authMiddleware, adminOnly, (_req: AuthenticatedRequest, res: Response) => {
@@ -1949,15 +1953,17 @@ apiRouter.post('/admin/email-campaigns/send', authMiddleware, adminOnly, async (
 
   const currentById = new Map<string, User>(db.getUsers().filter(u => u.role === 'client').map(u => [u.id, u] as const));
   const legacyById = new Map<string, string>(LEGACY_SUPABASE_CLIENT_EMAILS.map(email => [`legacy:${email.toLowerCase()}`, email] as const));
+  const extrasById = new Map<string, { name: string; email: string }>(EXTRAS_CAMPAIGN_RECIPIENTS.map(contact => [`extras:${contact.email.toLowerCase()}`, contact] as const));
   const targets: Array<{ userId: string; email: string; name: string; isLegacy?: boolean }> = [];
   const seenEmails = new Set<string>();
   for (const id of recipientIds) {
     const current = currentById.get(id);
     const legacyEmail = legacyById.get(id);
-    if (!current && !legacyEmail) {
+    const extrasContact = extrasById.get(id);
+    if (!current && !legacyEmail && !extrasContact) {
       return res.status(400).json({ error: 'One or more selected recipients are no longer eligible. Refresh the recipient list and try again.' });
     }
-    const email = (current?.email || legacyEmail || '').trim();
+    const email = (current?.email || legacyEmail || extrasContact?.email || '').trim();
     if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)) {
       return res.status(400).json({ error: 'One or more selected recipients have an invalid email address.' });
     }
@@ -1966,7 +1972,7 @@ apiRouter.post('/admin/email-campaigns/send', authMiddleware, adminOnly, async (
     seenEmails.add(normalizedEmail);
     targets.push(current
       ? { userId: current.id, email, name: current.name || [current.realFirstName, current.realSurname].filter(Boolean).join(' ') || 'Client' }
-      : { userId: id, email, name: email.split('@')[0], isLegacy: true });
+      : extrasContact ? { userId: id, email, name: extrasContact.name } : { userId: id, email, name: email.split('@')[0], isLegacy: true });
   }
   if (!targets.length) return res.status(400).json({ error: 'No unique eligible recipients were selected.' });
 
