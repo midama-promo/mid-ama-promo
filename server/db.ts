@@ -33,11 +33,9 @@ export interface User {
   phone?: string;
   country?: string;
   lastLoginAt?: string;
-  planId?: 'free' | 'starter' | 'pro'; // 'pro' retained only for legacy records; treated as Premium
+  spotifyProfileClaimed?: boolean;
+  spotifyProfileClaimedAt?: string | null;
   artistLibrary?: ArtistCredit[];
-  planExpiresAt?: string | null;
-  lastPaymentReference?: string;
-  planActivatedAt?: string | null;
 }
 
 export interface ArtistCredit {
@@ -68,11 +66,33 @@ export interface TrackItem {
   primaryArtistAppleMusicUrl?: string;
   featuredArtists?: string[];
   artistProfiles?: ArtistCredit[];
+  genre?: string;
+  subGenre?: string;
+  language?: string;
+  composers?: string[];
+  producers?: string[];
+}
+
+export interface ReleaseChangeRequest {
+  id: string;
+  type: 'audio' | 'metadata' | 'artwork';
+  status: 'pending' | 'processing' | 'approved' | 'rejected';
+  trackId?: string;
+  message?: string;
+  fileUrl?: string;
+  filename?: string;
+  storedFilename?: string;
+  fileSize?: number;
+  createdAt: string;
+  updatedAt: string;
+  adminNote?: string;
 }
 
 export type ReleaseStatus =
   | 'Pending Review'
   | 'Approved'
+  | 'Review Passed'
+  | 'Delivered'
   | 'Completed'
   | 'Denied'
   | 'Corrections Required'
@@ -135,6 +155,7 @@ export interface Release {
   allowPublicShare: boolean;
   submittedAt: string;
   updatedAt: string;
+  changeRequests?: ReleaseChangeRequest[];
   statusHistory?: Array<{
     status: ReleaseStatus;
     note?: string;

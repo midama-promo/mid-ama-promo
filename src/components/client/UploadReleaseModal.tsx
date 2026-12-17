@@ -152,6 +152,11 @@ export interface AudioTrackFormItem {
   primaryArtistSpotifyProfileCreateRequested?: boolean;
   primaryArtistAppleMusicProfileCreateRequested?: boolean;
   featuredArtists?: TrackFeaturedArtist[];
+  genre?: string;
+  subGenre?: string;
+  language?: string;
+  composers?: string[];
+  producers?: string[];
 }
 
 export interface ArtistFormItem {
@@ -330,6 +335,12 @@ export const UploadReleaseModal: React.FC<UploadReleaseModalProps> = ({
       featuredArtists: [],
     },
   ]);
+
+  // Automatically classify the release from the number of uploaded track slots.
+  useEffect(() => {
+    const detected: ReleaseType = tracks.length <= 1 ? 'Single' : tracks.length <= 6 ? 'EP' : 'Album';
+    setReleaseType(detected);
+  }, [tracks.length]);
 
   // Step 4: Client Notes & Final Confirmation
   const [clientNotes, setClientNotes] = useState('');
@@ -930,6 +941,30 @@ export const UploadReleaseModal: React.FC<UploadReleaseModalProps> = ({
     setTracks(updated);
   };
 
+  // MP3 masters are uploaded only as part of a release submission (never catalogue creation).
+  const handleTrackFileChange = async (index: number, e: React.ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.[0];
+    if (!file) return;
+    const isMp3 = file.name.toLowerCase().endsWith('.mp3');
+    if (!isMp3) {
+      setTracks(current => current.map((track, i) => i === index ? { ...track, uploadError: 'Only MP3 audio files are accepted.' } : track));
+      e.target.value = '';
+      return;
+    }
+    if (file.size > 100 * 1024 * 1024) {
+      setTracks(current => current.map((track, i) => i === index ? { ...track, uploadError: 'MP3 files must be 100 MB or smaller.' } : track));
+      e.target.value = '';
+      return;
+    }
+    setTracks(current => current.map((track, i) => i === index ? { ...track, file, filename: file.name, fileSize: file.size, uploading: true, uploadedSuccess: false, uploadError: undefined } : track));
+    try {
+      const uploaded = await api.uploadAudio(file);
+      setTracks(current => current.map((track, i) => i === index ? { ...track, fileUrl: uploaded.fileUrl, storedFilename: uploaded.storedFilename, filename: uploaded.filename || file.name, fileSize: uploaded.fileSize || file.size, uploading: false, uploadedSuccess: true, uploadError: undefined } : track));
+    } catch (error: any) {
+      setTracks(current => current.map((track, i) => i === index ? { ...track, uploading: false, uploadedSuccess: false, uploadError: error.message || 'MP3 upload failed.' } : track));
+    }
+  };
+
   const handleMoveTrack = (index: number, direction: 'up' | 'down') => {
     if (direction === 'up' && index === 0) return;
     if (direction === 'down' && index === tracks.length - 1) return;
@@ -1052,6 +1087,16 @@ export const UploadReleaseModal: React.FC<UploadReleaseModalProps> = ({
       if (!(t?.title || '').trim()) {
         setSubmitError(`Please provide a track title for Track #${i + 1}.`);
         return false;
+      }
+      if (!t.fileUrl || !t.uploadedSuccess) {
+        setSubmitError(`Upload the MP3 master for Track #${i + 1} before continuing.`);
+        return false;
+      }
+      for (const credit of [...(t.composers || []), ...(t.producers || []), ...(composers || []), ...(producers || [])]) {
+        if (String(credit).trim().split(/\s+/).filter(Boolean).length < 2) {
+          setSubmitError(`Every composer and producer credit must include a real first name and surname (Track #${i + 1}).`);
+          return false;
+        }
       }
             // For EP/Album releases, require at least one primary artist for every song.
       const songPrimaryArtists = getTrackPrimaryArtists(t);
@@ -1189,10 +1234,15 @@ export const UploadReleaseModal: React.FC<UploadReleaseModalProps> = ({
           trackNumber: idx + 1,
           title: (t?.title || '').trim(),
           version: t.version || 'Original Mix',
-          filename: '',
-          storedFilename: undefined,
-          fileUrl: '',
-          fileSize: 0,
+          filename: t.filename || '',
+          storedFilename: t.storedFilename || undefined,
+          fileUrl: t.fileUrl || '',
+          fileSize: t.fileSize || 0,
+          genre: t.genre?.trim() || genre,
+          subGenre: t.subGenre?.trim() || subGenre.trim() || undefined,
+          language: t.language?.trim() || language,
+          composers: t.composers || composers,
+          producers: t.producers || producers,
           isrc: t.isrc?.trim() || '',
           explicit: !!t.explicit,
           primaryArtist: trackPrimary,
@@ -1322,7 +1372,7 @@ export const UploadReleaseModal: React.FC<UploadReleaseModalProps> = ({
             {[
               { num: 1, label: 'Metadata & Credits' },
               { num: 2, label: 'Cover Artwork' },
-              { num: 3, label: 'Track Metadata' },
+              { num: 3, label: 'Track Metadata & MP3' },
               { num: 4, label: 'Final Review & Submit' },
             ].map((s) => (
               <div
@@ -1446,19 +1496,36 @@ export const UploadReleaseModal: React.FC<UploadReleaseModalProps> = ({
                     </div>
 
                     <div>
+                      <label className="block text-xs font-semibold text-neutral-300 mb-1.5">Label Name</label>
+                      <input type="text" readOnly value={user?.name || ''} className="w-full bg-neutral-900/70 border border-neutral-800 rounded-xl px-3.5 py-2.5 text-xs sm:text-sm text-neutral-300 opacity-80 cursor-not-allowed" />
+                    </div>
+                    <div>
                       <label className="block text-xs font-semibold text-neutral-300 mb-1.5">
-                        Release Type <span className="text-red-500">*</span>
+                        Release Type <span className="ml-1 text-[10px] font-normal text-neutral-500">(detected from track count)</span>
                       </label>
                       <select
                         value={releaseType}
-                        onChange={(e) => setReleaseType(e.target.value as ReleaseType)}
-                        className="w-full bg-neutral-900 border border-neutral-800 rounded-xl px-3.5 py-2.5 text-xs sm:text-sm text-neutral-100 focus:outline-none focus:border-red-600"
+                        disabled
+                        className="w-full bg-neutral-900 border border-neutral-800 rounded-xl px-3.5 py-2.5 text-xs sm:text-sm text-neutral-100 opacity-80 cursor-not-allowed"
                       >
                         <option value="Single">Single (1 Track)</option>
                         <option value="EP">EP / Episode (2–6 Tracks)</option>
                         <option value="Album">Album (7+ Tracks)</option>
                       </select>
                     </div>
+                  </div>
+
+                  <div className="rounded-xl border border-neutral-800 bg-neutral-900/50 p-3 flex flex-col sm:flex-row sm:items-center gap-3">
+                    {artworkPreviewUrl ? <img src={artworkPreviewUrl} alt="Selected release cover" className="h-16 w-16 rounded-lg border border-neutral-700 object-cover" /> : <div className="h-16 w-16 rounded-lg border border-dashed border-neutral-700 flex items-center justify-center text-neutral-500"><Disc className="h-6 w-6" /></div>}
+                    <div className="min-w-0 flex-1">
+                      <p className="text-xs font-bold text-neutral-200">Cover Artwork <span className="text-red-500">*</span></p>
+                      <p className="mt-1 text-[10px] text-neutral-500">Square JPG/PNG · 1500×1500 to 3000×3000 px · {artworkDimensions ? `${artworkDimensions.width}×${artworkDimensions.height}px` : 'No artwork selected'}</p>
+                      {artworkValidationError && <p className="mt-1 text-[10px] text-red-400">{artworkValidationError}</p>}
+                    </div>
+                    <label className="shrink-0 cursor-pointer rounded-lg border border-neutral-700 bg-neutral-950 px-3 py-2 text-[11px] font-bold text-neutral-200 hover:border-red-500">
+                      {artworkUploading ? 'Uploading…' : artworkPreviewUrl ? 'Replace Cover' : 'Choose Cover'}
+                      <input type="file" accept="image/jpeg,image/png" onChange={handleArtworkChange} disabled={artworkUploading} className="hidden" />
+                    </label>
                   </div>
 
                   {/* Flow Banner for EP / Album */}
@@ -2064,8 +2131,8 @@ export const UploadReleaseModal: React.FC<UploadReleaseModalProps> = ({
                       </h3>
                       <p className="text-xs text-neutral-400">
                         {releaseType === 'EP' || releaseType === 'Album'
-                          ? 'For EP and Album releases, enter each track title and its artist information.'
-                          : 'Enter the track title and metadata. Audio files are not uploaded through this form.'}
+                          ? 'For EP and Album releases, enter each track title, per-track metadata, artist information and MP3 master.'
+                          : 'Enter the track metadata and upload its MP3 master.'}
                       </p>
                     </div>
 
@@ -2133,6 +2200,28 @@ export const UploadReleaseModal: React.FC<UploadReleaseModalProps> = ({
                             <span>{track.uploadError}</span>
                           </div>
                         )}
+
+                        {/* MP3 master upload is required for each submitted track. */}
+                        <div className="rounded-xl border border-neutral-800 bg-neutral-950/70 p-3 space-y-2">
+                          <div className="flex items-center justify-between">
+                            <span className="text-[11px] font-bold text-neutral-300">MP3 MASTER <span className="text-red-500">*</span></span>
+                            <span className="text-[10px] font-mono text-neutral-500">MP3 · Max 100 MB</span>
+                          </div>
+                          {track.fileUrl ? (
+                            <div className="flex flex-wrap items-center justify-between gap-2">
+                              <span className="text-xs text-emerald-400 flex items-center gap-2"><CheckCircle2 className="w-4 h-4" />{track.filename || 'MP3 uploaded'}</span>
+                              <label className="text-xs cursor-pointer rounded-lg border border-neutral-700 px-3 py-1.5 hover:border-red-500">Replace MP3<input type="file" accept=".mp3,audio/mpeg,audio/mp3" className="hidden" onChange={e => handleTrackFileChange(idx,e)} /></label>
+                            </div>
+                          ) : (
+                            <label className="flex items-center gap-3 rounded-lg border border-dashed border-neutral-700 p-3 cursor-pointer hover:border-red-500/70">
+                              <Upload className="w-5 h-5 text-red-400" />
+                              <span className="text-xs text-neutral-300">{track.uploading ? 'Uploading MP3…' : 'Choose MP3 master file'}</span>
+                              <input type="file" accept=".mp3,audio/mpeg,audio/mp3" className="hidden" disabled={!!track.uploading} onChange={e => handleTrackFileChange(idx,e)} />
+                            </label>
+                          )}
+                          {track.uploadError && <p className="text-xs text-red-400">{track.uploadError}</p>}
+                          {track.uploading && <p className="text-xs text-amber-400 animate-pulse">Uploading MP3 master…</p>}
+                        </div>
 
                         {/* Title and Mix Version */}
                         <div className="grid grid-cols-1 sm:grid-cols-12 gap-3 items-center">
@@ -2312,7 +2401,23 @@ export const UploadReleaseModal: React.FC<UploadReleaseModalProps> = ({
 
                           </>)}
 
-                        {/* No audio file upload is collected in this submission form. */}
+
+
+                        {/* Track-level metadata: every song keeps its own values. */}
+                        <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 rounded-xl border border-neutral-800/80 bg-neutral-950/40 p-3">
+                          <label className="text-[11px] text-neutral-400">Track Genre
+                            <input value={track.genre || ''} onChange={e => setTracks(current => current.map((item,i) => i === idx ? {...item, genre:e.target.value} : item))} placeholder={genre || 'Genre'} className="mt-1 w-full rounded-lg border border-neutral-800 bg-neutral-950 px-3 py-2 text-xs text-neutral-100" />
+                          </label>
+                          <label className="text-[11px] text-neutral-400">Track Language
+                            <input value={track.language || ''} onChange={e => setTracks(current => current.map((item,i) => i === idx ? {...item, language:e.target.value} : item))} placeholder={language || 'Language'} className="mt-1 w-full rounded-lg border border-neutral-800 bg-neutral-950 px-3 py-2 text-xs text-neutral-100" />
+                          </label>
+                          <label className="text-[11px] text-neutral-400">Track Composer(s) — real first name + surname
+                            <input value={(track.composers || []).join(', ')} onChange={e => setTracks(current => current.map((item,i) => i === idx ? {...item, composers:e.target.value.split(',').map(x=>x.trim()).filter(Boolean)} : item))} placeholder="First name Surname" className="mt-1 w-full rounded-lg border border-neutral-800 bg-neutral-950 px-3 py-2 text-xs text-neutral-100" />
+                          </label>
+                          <label className="text-[11px] text-neutral-400">Track Producer(s) — real first name + surname
+                            <input value={(track.producers || []).join(', ')} onChange={e => setTracks(current => current.map((item,i) => i === idx ? {...item, producers:e.target.value.split(',').map(x=>x.trim()).filter(Boolean)} : item))} placeholder="First name Surname" className="mt-1 w-full rounded-lg border border-neutral-800 bg-neutral-950 px-3 py-2 text-xs text-neutral-100" />
+                          </label>
+                        </div>
 
                         {/* Explicit toggle */}
                         <div className="pt-1">

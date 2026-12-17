@@ -59,8 +59,6 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
 }) => {
   const { user, logout, accessClientAccount } = useAuth();
   const [accessingClientId, setAccessingClientId] = useState<string | null>(null);
-  const [planDrafts, setPlanDrafts] = useState<Record<string, 'free' | 'starter'>>({});
-  const [savingPlanClientId, setSavingPlanClientId] = useState<string | null>(null);
   
   const [activeTab, setActiveTab] = useState<'releases' | 'clients' | 'campaigns' | 'enquiries' | 'catalogue' | 'presave' | 'royalties' | 'settings'>('releases');
   const [stats, setStats] = useState<AdminStats | null>(null);
@@ -326,21 +324,6 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
     window.addEventListener('midama:release-status-updated', handleStatusUpdated);
     return () => window.removeEventListener('midama:release-status-updated', handleStatusUpdated);
   }, []);
-
-  const handleChangeClientPlan = async (client: User) => {
-    const planId = planDrafts[client.id] || client.planId || 'free';
-    try {
-      setSavingPlanClientId(client.id);
-      const result = await api.updateClient(client.id, { planId });
-      setClients(prev => prev.map(c => c.id === client.id ? result.client : c));
-      setPlanDrafts(prev => { const next = { ...prev }; delete next[client.id]; return next; });
-      alert(`${client.name} is now on the ${planId.toUpperCase()} plan. ${planId === 'free' ? 'Paid access has been removed.' : 'Admin-assigned access is valid for 30 days.'}`);
-    } catch (err: any) {
-      alert(err.message || 'Could not update client plan.');
-    } finally {
-      setSavingPlanClientId(null);
-    }
-  };
 
   const handleToggleClientStatus = async (client: User) => {
     if (client.status === 'disabled') {
@@ -1009,17 +992,6 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
               </button>
             </div>
 
-            <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
-              {([{ id: 'free', title: 'Free accounts', tone: 'text-neutral-200' }, { id: 'starter', title: 'Premium accounts', tone: 'text-rose-300' }] as const).map(item => {
-                const count = clients.filter(c => {
-                  const plan = c.planId || 'free';
-                  const expired = plan !== 'free' && (!c.planExpiresAt || new Date(c.planExpiresAt).getTime() <= Date.now());
-                  return (expired ? 'free' : (plan === 'pro' ? 'starter' : plan)) === item.id;
-                }).length;
-                return <div key={item.id} className="rounded-xl border border-neutral-800 bg-neutral-900/60 px-4 py-3"><p className="text-[10px] uppercase tracking-widest text-neutral-500">{item.title}</p><p className={`mt-1 text-2xl font-black ${item.tone}`}>{count}</p></div>;
-              })}
-            </div>
-
             {clients.length === 0 ? (
               <div className="py-20 bg-neutral-900/30 border border-dashed border-neutral-800 rounded-2xl text-center space-y-3 p-8">
                 <Users className="w-12 h-12 text-neutral-700 mx-auto" />
@@ -1040,7 +1012,6 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
                         <th className="py-3 px-4">Artist Name</th>
                         <th className="py-3 px-4">Email Address</th>
                         <th className="py-3 px-4">Account Status</th>
-                        <th className="py-3 px-4">Plan</th>
                         <th className="py-3 px-4">Submitted Releases</th>
                         <th className="py-3 px-4">Registration Date</th>
                         <th className="py-3 px-4 text-right">Account Control</th>
@@ -1083,21 +1054,6 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
                                 Reason: {c.disabledReason}
                               </span>
                             )}
-                          </td>
-
-                          <td className="py-3.5 px-4 min-w-[210px]">
-                            <div className="flex flex-col gap-2">
-                              <span className={`inline-flex w-fit items-center rounded-full border px-2 py-1 text-[10px] font-extrabold uppercase tracking-wider ${((c.planId || 'free') !== 'free' && c.planExpiresAt && new Date(c.planExpiresAt).getTime() > Date.now()) ? 'border-rose-500/50 bg-rose-500/10 text-rose-200' : 'border-neutral-700 bg-neutral-800 text-neutral-300'}`}>
-                                {(c.planId || 'free') === 'free' || !c.planExpiresAt || new Date(c.planExpiresAt).getTime() <= Date.now() ? 'Free' : 'Premium'}
-                              </span>
-                              <div className="flex items-center gap-1.5">
-                                <select aria-label={`Set plan for ${c.name}`} value={planDrafts[c.id] || (c.planId === 'pro' ? 'starter' : c.planId || 'free')} onChange={e => setPlanDrafts(prev => ({ ...prev, [c.id]: e.target.value as 'free' | 'starter' }))} className="min-w-0 rounded-lg border border-neutral-700 bg-neutral-950 px-2 py-1.5 text-[11px] text-white">
-                                  <option value="free">Free</option><option value="starter">Premium</option>
-                                </select>
-                                <button type="button" onClick={() => void handleChangeClientPlan(c)} disabled={savingPlanClientId === c.id} className="rounded-lg bg-violet-600 px-2.5 py-1.5 text-[10px] font-bold text-white hover:bg-violet-500 disabled:opacity-50">{savingPlanClientId === c.id ? 'Saving…' : 'Set'}</button>
-                              </div>
-                              {c.planId && c.planId !== 'free' && c.planExpiresAt && new Date(c.planExpiresAt).getTime() > Date.now() && <span className="text-[10px] text-neutral-500">Until {new Date(c.planExpiresAt).toLocaleDateString()}</span>}
-                            </div>
                           </td>
 
                           <td className="py-3.5 px-4">

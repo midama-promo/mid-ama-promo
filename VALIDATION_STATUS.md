@@ -26,7 +26,7 @@ This ZIP is an implementation handoff for local/staging verification, not a clai
 - Re-ran TypeScript transpilation syntax checks after the download changes: all 40 TypeScript/TSX files passed with zero syntax errors.
 - The live Render/R2 download flow has not yet been verified; deploy this update and test artwork and audio downloads before inviting clients.
 
-## Premium plan and artist library update (2026-11-02)
+## Historical note: plan and artist library update (2026-11-02; superseded by plan removal)
 
 - Removed the Pro R449 tier from public pricing, client billing and admin plan selection; Starter is displayed as Premium at its existing R99/month price and existing Starter feature set.
 - Legacy accounts carrying the old `pro` plan ID are mapped to Premium for display and entitlements, without changing stored customer records or plan expiry dates.

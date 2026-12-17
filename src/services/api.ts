@@ -1,14 +1,5 @@
 import { User, Release, Enquiry, NotificationLog, AdminStats, ReleaseStatus, WithdrawalRequest, ArtistCredit } from '../types';
 
-export interface PlanUsageResponse {
-  planId: 'free' | 'starter';
-  planName: string;
-  planExpiresAt: string | null;
-  usage: { releasesThisMonth: number; artists: number };
-  limits: { releasesPerMonth: number | null; artists: number | null };
-  prices: { premium: number };
-}
-
 export interface EmailCampaignRecipientView {
   id: string;
   email: string;
@@ -102,18 +93,6 @@ class ApiService {
     return this.request<{ user: User }>('/api/auth/me');
   }
 
-  async getPlanUsage(): Promise<PlanUsageResponse> {
-    return this.request<PlanUsageResponse>('/api/payments/plan');
-  }
-
-  async initializePlanPayment(planId: 'starter'): Promise<{ authorizationUrl: string; reference: string; planId: string; amount: number }> {
-    return this.request('/api/payments/paystack/initialize', { method: 'POST', body: JSON.stringify({ planId }) });
-  }
-
-  async verifyPlanPayment(reference: string): Promise<{ message: string; user: User; plan: PlanUsageResponse }> {
-    return this.request('/api/payments/paystack/verify', { method: 'POST', body: JSON.stringify({ reference }) });
-  }
-
   async setSpotifyProfileClaimed(claimed: boolean): Promise<{ message: string; user: User }> {
     return this.request<{ message: string; user: User }>('/api/auth/spotify-profile-claim', {
       method: 'PATCH',
@@ -196,6 +175,14 @@ class ApiService {
 
   async getRelease(id: string): Promise<{ release: Release }> {
     return this.request<{ release: Release }>(`/api/releases/${id}`);
+  }
+
+  async requestReleaseChange(id: string, payload: Record<string, any>): Promise<{ message: string; release: Release }> {
+    return this.request(`/api/releases/${id}/change-requests`, { method: 'POST', body: JSON.stringify(payload) });
+  }
+
+  async updateReleaseChangeRequest(id: string, requestId: string, payload: { status: 'processing' | 'approved' | 'rejected'; adminNote?: string }): Promise<{ message: string; release: Release }> {
+    return this.request(`/api/releases/${id}/change-requests/${requestId}`, { method: 'PATCH', body: JSON.stringify(payload) });
   }
 
   async createRelease(payload: Partial<Release>): Promise<{ message: string; release: Release }> {

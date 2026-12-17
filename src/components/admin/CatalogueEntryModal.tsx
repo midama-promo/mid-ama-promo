@@ -1,5 +1,5 @@
 import React, { useEffect, useState } from 'react';
-import { X, Save, Image as ImageIcon, Loader2 } from 'lucide-react';
+import { X, Save, Image as ImageIcon, Loader2, Plus, Trash2 } from 'lucide-react';
 import { User } from '../../types';
 import { api } from '../../services/api';
 
@@ -23,6 +23,7 @@ export const CatalogueEntryModal: React.FC<CatalogueEntryModalProps> = ({
   const [primaryArtists, setPrimaryArtists] = useState('');
   const [featuredArtists, setFeaturedArtists] = useState('');
   const [releaseType, setReleaseType] = useState('Single');
+  const [tracks, setTracks] = useState<Array<{id:string;title:string;genre:string;subGenre:string;language:string;isrc:string;composers:string;producers:string;explicit:boolean}>>([{id:'cat-track-1',title:'',genre:'',subGenre:'',language:'',isrc:'',composers:'',producers:'',explicit:false}]);
   const [genre, setGenre] = useState('');
   const [subGenre, setSubGenre] = useState('');
   const [language, setLanguage] = useState('');
@@ -31,7 +32,7 @@ export const CatalogueEntryModal: React.FC<CatalogueEntryModalProps> = ({
   const [isrc, setIsrc] = useState('');
   const [upc, setUpc] = useState('');
   const [catalogueReleaseDate, setCatalogueReleaseDate] = useState('');
-  const [royaltyAmount, setRoyaltyAmount] = useState('0.00');
+  const [royaltyAmount, setRoyaltyAmount] = useState('0.01');
   const currentCopyright = `${new Date().getFullYear()} Mid-Ama Promo`;
   const [cLine] = useState(currentCopyright);
   const [pLine] = useState(currentCopyright);
@@ -54,6 +55,8 @@ export const CatalogueEntryModal: React.FC<CatalogueEntryModalProps> = ({
     setPrimaryArtists((entry?.primaryArtists || entry?.release?.primaryArtists || []).join(', '));
     setFeaturedArtists((entry?.featuredArtists || entry?.release?.featuredArtists || []).join(', '));
     setReleaseType(entry?.releaseType || entry?.release?.releaseType || 'Single');
+    const savedTracks = entry?.tracks || entry?.release?.tracks || [];
+    setTracks(savedTracks.length ? savedTracks.map((track:any,index:number)=>({id:track.id || `cat-track-${index+1}`,title:track.title || '',genre:track.genre || '',subGenre:track.subGenre || '',language:track.language || '',isrc:track.isrc || '',composers:(track.composers || []).join(', '),producers:(track.producers || []).join(', '),explicit:!!track.explicit})) : [{id:'cat-track-1',title:entry?.title || '',genre:entry?.genre || '',subGenre:entry?.subGenre || '',language:entry?.language || '',isrc:entry?.isrc || '',composers:(entry?.composers || []).join(', '),producers:(entry?.producers || []).join(', '),explicit:false}]);
     setGenre(entry?.genre || entry?.release?.genre || '');
     setSubGenre(entry?.subGenre || entry?.release?.subGenre || '');
     setLanguage(entry?.language || entry?.release?.language || '');
@@ -62,7 +65,7 @@ export const CatalogueEntryModal: React.FC<CatalogueEntryModalProps> = ({
     setIsrc(entry?.isrc || '');
     setUpc(entry?.upc || '');
     setCatalogueReleaseDate(entry?.catalogueReleaseDate || '');
-    setRoyaltyAmount(Number(entry?.royaltyAmount || 0).toFixed(2));
+    setRoyaltyAmount(entry ? Number(entry.royaltyAmount || 0.01).toFixed(2) : '0.01');
     setPreviousReleaseDetails(entry?.previousReleaseDetails || entry?.release?.previousReleaseDetails || '');
     setNotes(entry?.notes || '');
     setDistributionStatus(entry?.distributionStatus || 'Processing');
@@ -70,6 +73,8 @@ export const CatalogueEntryModal: React.FC<CatalogueEntryModalProps> = ({
     setPreSaveUrl(entry?.preSaveUrl || '');
     setArtwork(null);
   }, [isOpen, entry, initialClientId]);
+
+  useEffect(() => { if (!isOpen) return; setReleaseType(tracks.length <= 1 ? 'Single' : tracks.length <= 6 ? 'EP' : 'Album'); }, [tracks.length, isOpen]);
 
   if (!isOpen) return null;
 
@@ -80,12 +85,15 @@ export const CatalogueEntryModal: React.FC<CatalogueEntryModalProps> = ({
       setBusy(true);
       setError(null);
       if (!clientId) throw new Error('Select a registered client.');
-      if (!title.trim()) throw new Error('Song title is required.');
+      if (!title.trim()) throw new Error('Release title is required.');
+      if (!tracks.length || tracks.some(track => !track.title.trim())) throw new Error('Enter a title for every catalogue track.');
+      const credits = tracks.flatMap(track => [...splitList(track.composers), ...splitList(track.producers)]).concat(splitList(composers), splitList(producers));
+      if (credits.some(name => name.split(/\s+/).filter(Boolean).length < 2)) throw new Error('Every composer and producer credit must include a real first name and surname.');
       if (!primaryArtists.trim()) throw new Error('At least one artist name is required.');
       if (!artwork && !entry?.artworkUrl) throw new Error('Upload square cover artwork between 1500×1500 and 3000×3000 pixels for this catalogue record.');
       if (!catalogueReleaseDate) throw new Error('Original release date is required.');
       const normalizedRoyalty = Number(royaltyAmount);
-      if (!Number.isFinite(normalizedRoyalty) || normalizedRoyalty < 0) throw new Error('Enter a valid royalty amount.');
+      if (!Number.isFinite(normalizedRoyalty) || normalizedRoyalty <= 0) throw new Error('Assign a royalty amount greater than R0.00 before creating the catalogue record.');
 
       let artworkData: any = {};
 
@@ -136,6 +144,13 @@ export const CatalogueEntryModal: React.FC<CatalogueEntryModalProps> = ({
         distributionStatus,
         distributionNote: distributionNote.trim(),
         preSaveUrl: preSaveUrl.trim(),
+        tracks: tracks.map((track,index)=>({
+          id: track.id, trackNumber:index+1, title:track.title.trim(), version:'Original Mix',
+          filename:'', fileUrl:'', storedFilename:undefined, fileSize:0,
+          genre:track.genre.trim() || genre.trim(), subGenre:track.subGenre.trim() || subGenre.trim() || undefined,
+          language:track.language.trim() || language.trim(), isrc:track.isrc.trim(),
+          composers:splitList(track.composers), producers:splitList(track.producers), explicit:track.explicit,
+        })),
         ...(artwork ? artworkData : {}),
               };
 
@@ -177,16 +192,32 @@ export const CatalogueEntryModal: React.FC<CatalogueEntryModalProps> = ({
             <label className="space-y-2"><span className="label">Artist / Label Name</span><input value={artistLabelName} onChange={e => setArtistLabelName(e.target.value)} className="field" /></label>
             <label className="space-y-2"><span className="label">Primary Artist(s) *</span><input value={primaryArtists} onChange={e => setPrimaryArtists(e.target.value)} placeholder="Comma separated" className="field" /></label>
             <label className="space-y-2"><span className="label">Featured Artist(s)</span><input value={featuredArtists} onChange={e => setFeaturedArtists(e.target.value)} placeholder="Comma separated" className="field" /></label>
-            <label className="space-y-2"><span className="label">Release Type</span><select value={releaseType} onChange={e => setReleaseType(e.target.value)} className="field"><option>Single</option><option>EP</option><option>Album</option></select></label>
+            <label className="space-y-2"><span className="label">Release Type</span><input value={`${releaseType} · ${tracks.length} track(s) detected`} readOnly className="field opacity-80" /></label>
             <label className="space-y-2"><span className="label">Original Release Date *</span><input required type="date" value={catalogueReleaseDate} onChange={e => setCatalogueReleaseDate(e.target.value)} className="field" /></label>
-            <label className="space-y-2"><span className="label">Royalty Amount (ZAR) *</span><input required type="number" min="0" step="0.01" value={royaltyAmount} onChange={e => setRoyaltyAmount(e.target.value)} className="field" /></label>
-            <label className="space-y-2"><span className="label">Genre (optional)</span><input value={genre} onChange={e => setGenre(e.target.value)} className="field" /></label>
+            <label className="space-y-2"><span className="label">Assigned Royalties (ZAR) *</span><input required type="number" min="0.01" step="0.01" value={royaltyAmount} onChange={e => setRoyaltyAmount(e.target.value)} className="field" /><span className="text-[10px] text-neutral-500">Assign the royalty balance for this catalogue record. Required.</span></label>
+            <div className="md:col-span-2 rounded-2xl border border-neutral-800 bg-neutral-900/40 p-4 space-y-3">
+              <div className="flex items-center justify-between gap-3">
+                <div><h3 className="text-xs font-bold text-white">Tracklist & Track-Specific Metadata</h3><p className="text-[10px] text-neutral-500 mt-1">Each track has its own genre, language, ISRC, composer and producer credits. Catalogue creation does not request MP3 files.</p></div>
+                <button type="button" onClick={()=>setTracks(current=>[...current,{id:`cat-track-${Date.now()}-${current.length+1}`,title:'',genre:'',subGenre:'',language:'',isrc:'',composers:'',producers:'',explicit:false}])} className="shrink-0 inline-flex items-center gap-1 rounded-lg border border-red-900/60 bg-red-950/20 px-3 py-2 text-[10px] font-bold text-red-300"><Plus className="h-3 w-3"/> Add Track</button>
+              </div>
+              {tracks.map((track,index)=><div key={track.id} className="rounded-xl border border-neutral-800 bg-neutral-950/60 p-3 space-y-3">
+                <div className="flex items-center justify-between"><span className="text-[10px] font-bold uppercase tracking-wider text-neutral-400">Track {index+1}</span>{tracks.length>1&&<button type="button" onClick={()=>setTracks(current=>current.filter(item=>item.id!==track.id))} className="text-neutral-500 hover:text-red-400"><Trash2 className="h-3.5 w-3.5"/></button>}</div>
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                  <label className="space-y-1"><span className="label">Track Title *</span><input value={track.title} onChange={e=>setTracks(current=>current.map(item=>item.id===track.id?{...item,title:e.target.value}:item))} className="field"/></label>
+                  <label className="space-y-1"><span className="label">Track ISRC</span><input value={track.isrc} onChange={e=>setTracks(current=>current.map(item=>item.id===track.id?{...item,isrc:e.target.value}:item))} className="field"/></label>
+                  <label className="space-y-1"><span className="label">Track Genre</span><input value={track.genre} onChange={e=>setTracks(current=>current.map(item=>item.id===track.id?{...item,genre:e.target.value}:item))} placeholder={genre || 'Genre'} className="field"/></label>
+                  <label className="space-y-1"><span className="label">Track Sub-Genre</span><input value={track.subGenre} onChange={e=>setTracks(current=>current.map(item=>item.id===track.id?{...item,subGenre:e.target.value}:item))} className="field"/></label>
+                  <label className="space-y-1"><span className="label">Track Language</span><input value={track.language} onChange={e=>setTracks(current=>current.map(item=>item.id===track.id?{...item,language:e.target.value}:item))} placeholder={language || 'Language'} className="field"/></label>
+                  <label className="space-y-1"><span className="label">Composer(s) — real name + surname</span><input value={track.composers} onChange={e=>setTracks(current=>current.map(item=>item.id===track.id?{...item,composers:e.target.value}:item))} placeholder="First name Surname" className="field"/></label>
+                  <label className="space-y-1 sm:col-span-2"><span className="label">Producer(s) — real name + surname</span><input value={track.producers} onChange={e=>setTracks(current=>current.map(item=>item.id===track.id?{...item,producers:e.target.value}:item))} placeholder="First name Surname" className="field"/></label>
+                </div>
+              </div>)}
+            </div>
+            <label className="space-y-2"><span className="label">Genre (optional default)</span><input value={genre} onChange={e => setGenre(e.target.value)} className="field" /></label>
             <label className="space-y-2"><span className="label">Sub-Genre</span><input value={subGenre} onChange={e => setSubGenre(e.target.value)} className="field" /></label>
             <label className="space-y-2"><span className="label">Language</span><input value={language} onChange={e => setLanguage(e.target.value)} className="field" /></label>
             <label className="space-y-2"><span className="label">ISRC</span><input value={isrc} onChange={e => setIsrc(e.target.value)} className="field" /></label>
             <label className="space-y-2"><span className="label">UPC / Barcode</span><input value={upc} onChange={e => setUpc(e.target.value)} className="field" /></label>
-            <label className="space-y-2"><span className="label">Composer(s)</span><input value={composers} onChange={e => setComposers(e.target.value)} placeholder="Comma separated" className="field" /></label>
-            <label className="space-y-2"><span className="label">Producer(s)</span><input value={producers} onChange={e => setProducers(e.target.value)} placeholder="Comma separated" className="field" /></label>
             <label className="space-y-2"><span className="label">C-Line (fixed)</span><input value={cLine} readOnly className="field opacity-80 cursor-not-allowed" /></label>
             <label className="space-y-2"><span className="label">P-Line (fixed)</span><input value={pLine} readOnly className="field opacity-80 cursor-not-allowed" /></label>
           </section>

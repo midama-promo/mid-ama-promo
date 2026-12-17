@@ -29,7 +29,7 @@ Set these in Render only when you explicitly approve deployment. For local devel
 | `R2_ACCESS_KEY_ID` | R2 S3 access key ID. |
 | `R2_SECRET_ACCESS_KEY` | R2 S3 secret access key. |
 | `APP_URL` | Public portal URL used in notification links. |
-| `PAYSTACK_SECRET_KEY` | Optional; required only for payment verification features. |
+
 | `DOWNLOAD_SECRET` | Secret for temporary download tickets if enabled by the existing workflow. |
 | `GEMINI_API_KEY` | Optional; only if the existing AI helper is used. |
 

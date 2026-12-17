@@ -62,6 +62,13 @@ export const ReleaseDetailModal: React.FC<ReleaseDetailModalProps> = ({
 
   // Approval note state
   const [approvalNote, setApprovalNote] = useState('');
+  const [changeType, setChangeType] = useState<'audio' | 'metadata' | 'artwork'>('metadata');
+  const [changeTrackId, setChangeTrackId] = useState('');
+  const [changeMessage, setChangeMessage] = useState('');
+  const [changeFile, setChangeFile] = useState<File | null>(null);
+  const [changeBusy, setChangeBusy] = useState(false);
+  const [changeAdminNote, setChangeAdminNote] = useState<Record<string, string>>({});
+
 
   // ASSET DOWNLOAD HANDLER (SECURE SIGNED URL)
   const handleDownload = async (
@@ -208,6 +215,46 @@ export const ReleaseDetailModal: React.FC<ReleaseDetailModalProps> = ({
     }
   };
 
+  const submitChangeRequest = async () => {
+    if (!release) return;
+    try {
+      setChangeBusy(true);
+      let asset: any = {};
+      if (changeType === 'audio' || changeType === 'artwork') {
+        if (!changeFile) throw new Error('Select the replacement file first.');
+        if (changeType === 'audio') {
+          const uploaded = await api.uploadAudio(changeFile);
+          asset = { fileUrl: uploaded.fileUrl, filename: uploaded.filename, storedFilename: uploaded.storedFilename, fileSize: uploaded.fileSize };
+        } else {
+          const image = new Image();
+          const objectUrl = URL.createObjectURL(changeFile);
+          const dimensions = await new Promise<{width:number;height:number}>((resolve,reject) => {
+            image.onload = () => { URL.revokeObjectURL(objectUrl); resolve({width:image.width,height:image.height}); };
+            image.onerror = () => { URL.revokeObjectURL(objectUrl); reject(new Error('Could not read cover artwork.')); };
+            image.src = objectUrl;
+          });
+          if (dimensions.width < 1500 || dimensions.width > 3000 || dimensions.height < 1500 || dimensions.height > 3000 || dimensions.width !== dimensions.height) throw new Error('Cover artwork must be square and between 1500×1500 and 3000×3000 pixels.');
+          const uploaded = await api.uploadArtwork(changeFile, dimensions);
+          asset = { fileUrl: uploaded.fileUrl, filename: uploaded.filename, storedFilename: uploaded.storedFilename, fileSize: uploaded.size };
+        }
+      }
+      const result = await api.requestReleaseChange(release.id, { type: changeType, trackId: changeType === 'audio' ? changeTrackId : undefined, message: changeMessage, ...asset });
+      setChangeMessage(''); setChangeFile(null); setStatusMessage('Change request submitted for review.');
+      onStatusUpdated?.(result.release);
+    } catch (error: any) { alert(error.message || 'Could not submit change request.'); }
+    finally { setChangeBusy(false); }
+  };
+
+  const updateChangeRequest = async (requestId: string, status: 'processing' | 'approved' | 'rejected') => {
+    try {
+      setActionLoading(true);
+      const result = await api.updateReleaseChangeRequest(release.id, requestId, { status, adminNote: changeAdminNote[requestId] || '' });
+      setStatusMessage(`Change request ${status}.`);
+      onStatusUpdated?.(result.release);
+    } catch (error: any) { alert(error.message || 'Could not update change request.'); }
+    finally { setActionLoading(false); }
+  };
+
   const activeTrack = release.tracks[selectedTrackIndex] || release.tracks[0];
 
   return (
@@ -257,6 +304,29 @@ export const ReleaseDetailModal: React.FC<ReleaseDetailModalProps> = ({
             </button>
           </div>
         </div>
+
+        {!isAdmin && (
+          <div className="px-6 py-4 border-b border-neutral-800 bg-neutral-900/25">
+            <div className="flex items-center justify-between mb-3">
+              <span className="text-[10px] font-black uppercase tracking-[.18em] text-neutral-400">Release progress</span>
+              <span className="text-xs font-bold text-red-400">{release.status}</span>
+            </div>
+            {(() => {
+              const stages = ['Pending Review', 'Approved', 'Review Passed', 'Delivered', 'Completed'];
+              const current = release.status === 'Corrections Required' ? 0 : release.status === 'Denied' ? -1 : Math.max(0, stages.indexOf(release.status));
+              return <div>
+                <div className="flex items-center gap-1.5">
+                  {stages.map((stage, index) => <div key={stage} className="flex-1 min-w-0">
+                    <div className={`h-2 rounded-full transition-all duration-500 ${current >= index ? 'bg-red-500 shadow-[0_0_12px_rgba(239,68,68,.45)]' : 'bg-neutral-700'}`} />
+                    <span className={`block mt-2 text-[9px] sm:text-[10px] text-center truncate ${current >= index ? 'text-neutral-200' : 'text-neutral-500'}`}>{stage}</span>
+                  </div>)}
+                </div>
+                {release.status === 'Corrections Required' && <p className="mt-3 text-[11px] text-amber-400">Action needed: review the requested corrections and submit your updates.</p>}
+                {release.status === 'Denied' && <p className="mt-3 text-[11px] text-red-400">This release was denied. Review the administrator's note below.</p>}
+              </div>;
+            })()}
+          </div>
+        )}
 
         {/* Content Body */}
         <div className="p-6 max-h-[78vh] overflow-y-auto space-y-6">
@@ -501,7 +571,7 @@ export const ReleaseDetailModal: React.FC<ReleaseDetailModalProps> = ({
                 <Music className="w-4 h-4 text-red-500" />
                 <span>Track Metadata ({release.tracks.length})</span>
               </h3>
-              <span className="text-xs font-mono text-neutral-400">Audio masters are delivered separately</span>
+              <span className="text-xs font-mono text-neutral-400">Uploaded MP3 masters</span>
             </div>
 
             {/* In-browser Audio Player for selected track */}
@@ -537,7 +607,8 @@ export const ReleaseDetailModal: React.FC<ReleaseDetailModalProps> = ({
                           </span>
                         )}
                       </div>
-                      <span className="text-[10px] text-neutral-400 font-mono">{t.version || 'Original Mix'}{t.filename ? ` · ${t.filename}` : ' · Metadata only'}</span>
+                      <span className="text-[10px] text-neutral-400 font-mono">{t.version || 'Original Mix'}{t.filename ? ` · ${t.filename}` : ' · No master file'}</span>
+                      <span className="mt-1 block text-[10px] text-neutral-500">{[t.genre, t.subGenre, t.language].filter(Boolean).join(' · ') || 'Track metadata not specified'}{t.composers?.length ? ` · Composer: ${t.composers.join(', ')}` : ''}{t.producers?.length ? ` · Producer: ${t.producers.join(', ')}` : ''}</span>
                     </div>
                   </div>
 
@@ -574,6 +645,45 @@ export const ReleaseDetailModal: React.FC<ReleaseDetailModalProps> = ({
               ))}
             </div>
           </div>
+
+          {!isAdmin && (
+            <div className="pt-5 border-t border-neutral-800 space-y-4">
+              <div>
+                <h4 className="text-sm font-bold text-white">Request a Release Change</h4>
+                <p className="text-xs text-neutral-500 mt-1">Request a replacement MP3, metadata correction, or new cover artwork. Every request is reviewed by Mid-Ama Promo.</p>
+              </div>
+              <div className="grid grid-cols-1 sm:grid-cols-3 gap-2">
+                <button type="button" onClick={() => {setChangeType('audio');setChangeFile(null);}} className={`rounded-xl border p-3 text-xs font-bold ${changeType === 'audio' ? 'border-red-500 bg-red-950/30 text-red-300' : 'border-neutral-700 text-neutral-300'}`}>Request Audio Change</button>
+                <button type="button" onClick={() => {setChangeType('metadata');setChangeFile(null);}} className={`rounded-xl border p-3 text-xs font-bold ${changeType === 'metadata' ? 'border-red-500 bg-red-950/30 text-red-300' : 'border-neutral-700 text-neutral-300'}`}>Request Metadata Change</button>
+                <button type="button" onClick={() => {setChangeType('artwork');setChangeFile(null);}} className={`rounded-xl border p-3 text-xs font-bold ${changeType === 'artwork' ? 'border-red-500 bg-red-950/30 text-red-300' : 'border-neutral-700 text-neutral-300'}`}>Request Cover Art Change</button>
+              </div>
+              {changeType === 'audio' && <>
+                <label className="block text-xs text-neutral-400">Track to replace
+                  <select value={changeTrackId} onChange={e => setChangeTrackId(e.target.value)} className="mt-1 w-full rounded-lg border border-neutral-700 bg-neutral-900 p-2 text-xs text-neutral-100">
+                    <option value="">Select track</option>{release.tracks.map(track => <option key={track.id} value={track.id}>Track {track.trackNumber}: {track.title}</option>)}
+                  </select>
+                </label>
+                <label className="block text-xs text-neutral-400">Replacement MP3
+                  <input type="file" accept=".mp3,audio/mpeg,audio/mp3" onChange={e => setChangeFile(e.target.files?.[0] || null)} className="mt-1 block w-full text-xs" />
+                </label>
+              </>}
+              {changeType === 'artwork' && <label className="block text-xs text-neutral-400">Replacement cover artwork (square, 1500×1500 to 3000×3000)
+                <input type="file" accept="image/jpeg,image/png" onChange={e => setChangeFile(e.target.files?.[0] || null)} className="mt-1 block w-full text-xs" />
+              </label>}
+              {changeType === 'metadata' && <label className="block text-xs text-neutral-400">Describe exactly what needs to change
+                <textarea value={changeMessage} onChange={e => setChangeMessage(e.target.value)} rows={3} placeholder="Example: Change Track 2 title from… to…" className="mt-1 w-full rounded-lg border border-neutral-700 bg-neutral-900 p-3 text-xs text-neutral-100" />
+              </label>}
+              <button type="button" disabled={changeBusy || (changeType === 'metadata' ? changeMessage.trim().length < 5 : !changeFile || (changeType === 'audio' && !changeTrackId))} onClick={submitChangeRequest} className="rounded-xl bg-red-600 px-4 py-2.5 text-xs font-bold text-white disabled:opacity-40">{changeBusy ? 'Submitting…' : 'Submit Change Request'}</button>
+              {(release.changeRequests || []).length > 0 && <div className="space-y-2">
+                <p className="text-[10px] font-bold uppercase tracking-wider text-neutral-400">Your change request history</p>
+                {(release.changeRequests || []).map(request => <div key={request.id} className="rounded-xl border border-neutral-800 bg-neutral-900/50 p-3 text-xs">
+                  <div className="flex justify-between gap-2"><strong className="capitalize text-neutral-200">{request.type} change</strong><span className="capitalize text-amber-300">{request.status}</span></div>
+                  {request.message && <p className="mt-1 text-neutral-400">{request.message}</p>}
+                  {request.adminNote && <p className="mt-1 text-neutral-300">Admin: {request.adminNote}</p>}
+                </div>)}
+              </div>}
+            </div>
+          )}
 
           {!isAdmin && (
             <div className="pt-5 border-t border-neutral-800 space-y-3">
@@ -655,6 +765,25 @@ export const ReleaseDetailModal: React.FC<ReleaseDetailModalProps> = ({
                   <span className="text-xs text-amber-300 mr-auto">Takedown requested by client. Update the processing status here.</span>
                   {release.status === 'Takedown Requested' && <button type="button" disabled={actionLoading} onClick={async()=>{ try { setActionLoading(true); const res=await api.processTakedown(release.id,'Takedown Processing','Takedown request is being processed.'); setStatusMessage('Takedown is now processing.'); if(onStatusUpdated) onStatusUpdated(res.release); } catch(err:any){alert(err.message||'Could not update takedown.');} finally{setActionLoading(false);} }} className="px-3 py-2 bg-orange-600 hover:bg-orange-500 text-white rounded-lg text-xs font-bold">Mark Processing</button>}
                   <button type="button" disabled={actionLoading} onClick={async()=>{ try { setActionLoading(true); const res=await api.processTakedown(release.id,'Takedown Completed','Takedown marked completed by administration.'); setStatusMessage('Takedown marked completed.'); if(onStatusUpdated) onStatusUpdated(res.release); } catch(err:any){alert(err.message||'Could not complete takedown.');} finally{setActionLoading(false);} }} className="px-3 py-2 bg-blue-600 hover:bg-blue-500 text-white rounded-lg text-xs font-bold">Mark Completed</button>
+                </div>
+              )}
+
+              {/* Admin moderation for client change requests */}
+              {(release.changeRequests || []).length > 0 && (
+                <div className="space-y-3 rounded-xl border border-neutral-700 bg-neutral-950/70 p-4">
+                  <h4 className="text-xs font-black uppercase tracking-wider text-neutral-200">Client Change Requests</h4>
+                  {(release.changeRequests || []).map(request => <div key={request.id} className="rounded-xl border border-neutral-800 bg-neutral-900/60 p-3 space-y-2">
+                    <div className="flex flex-wrap justify-between gap-2"><strong className="text-xs capitalize text-neutral-100">{request.type} change · {request.status}</strong><span className="text-[10px] text-neutral-500">{new Date(request.createdAt).toLocaleString()}</span></div>
+                    {request.trackId && <p className="text-[11px] text-neutral-400">Track: {release.tracks.find(t => t.id === request.trackId)?.title || request.trackId}</p>}
+                    {request.message && <p className="text-xs text-neutral-300 whitespace-pre-wrap">{request.message}</p>}
+                    {request.fileUrl && <p className="text-[11px] text-neutral-400">Attached: {request.filename || 'Uploaded file'}</p>}
+                    <input value={changeAdminNote[request.id] ?? request.adminNote ?? ''} onChange={e => setChangeAdminNote(current => ({...current,[request.id]:e.target.value}))} placeholder="Admin note (optional)" className="w-full rounded-lg border border-neutral-700 bg-neutral-950 p-2 text-xs text-neutral-100" />
+                    <div className="flex flex-wrap gap-2">
+                      <button type="button" disabled={actionLoading || request.status === 'approved' || request.status === 'rejected'} onClick={() => updateChangeRequest(request.id,'processing')} className="rounded-lg border border-amber-700 px-3 py-2 text-[11px] font-bold text-amber-300 disabled:opacity-40">Process</button>
+                      <button type="button" disabled={actionLoading || request.status === 'approved' || request.status === 'rejected'} onClick={() => updateChangeRequest(request.id,'approved')} className="rounded-lg bg-emerald-700 px-3 py-2 text-[11px] font-bold text-white disabled:opacity-40">Approve</button>
+                      <button type="button" disabled={actionLoading || request.status === 'approved' || request.status === 'rejected'} onClick={() => updateChangeRequest(request.id,'rejected')} className="rounded-lg bg-red-700 px-3 py-2 text-[11px] font-bold text-white disabled:opacity-40">Reject</button>
+                    </div>
+                  </div>)}
                 </div>
               )}
 

@@ -216,185 +216,6 @@ function adminOnly(req: AuthenticatedRequest, res: Response, next: NextFunction)
 }
 
 
-const PLAN_CONFIG = {
-  free: { id: 'free' as const, name: 'Free', amountZar: 0, amountKobo: 0, monthlyReleaseLimit: 50, artistLimit: 50 },
-  starter: { id: 'starter' as const, name: 'Premium', amountZar: 99, amountKobo: 9900, monthlyReleaseLimit: null as number | null, artistLimit: null as number | null },
-};
-type PaidPlanId = 'starter';
-
-function effectivePlanId(user: User): 'free' | 'starter' {
-  const storedPlan = user.planId || 'free';
-  const plan = storedPlan === 'pro' ? 'starter' : storedPlan;
-  if (plan === 'free') return 'free';
-  if (!user.planExpiresAt || new Date(user.planExpiresAt).getTime() <= Date.now()) return 'free';
-  return plan;
-}
-
-function releaseArtistNames(release: Release): string[] {
-  const names: string[] = [
-    ...(release.primaryArtists || []), ...(release.featuredArtists || []),
-    ...(release.primaryArtistProfiles || []).map((p: any) => p.name),
-    ...(release.featuredArtistProfiles || []).map((p: any) => p.name),
-    ...(release.artistProfiles || []).map((p: any) => p.name),
-  ];
-  for (const track of release.tracks || []) {
-    if (track.primaryArtist) names.push(track.primaryArtist);
-    names.push(...(track.featuredArtists || []));
-    names.push(...(track.artistProfiles || []).map((p: any) => p.name));
-  }
-  return names.map(n => String(n || '').trim()).filter(Boolean);
-}
-
-function planUsage(user: User) {
-  const planId = effectivePlanId(user);
-  const plan = PLAN_CONFIG[planId];
-  const allUserReleases = db.getReleases().filter(r => r.userId === user.id);
-  const now = Date.now();
-  const windowStart = now - 30 * 24 * 60 * 60 * 1000;
-  const monthlyReleases = allUserReleases.filter(r => new Date(r.submittedAt).getTime() >= windowStart);
-  const artistNames = new Set([...(user.artistName || user.name ? [user.artistName || user.name] : []), ...allUserReleases.flatMap(releaseArtistNames)].map(n => n.toLocaleLowerCase()));
-  return {
-    planId,
-    planName: plan.name,
-    planExpiresAt: planId === 'free' ? null : user.planExpiresAt || null,
-    usage: { releasesThisMonth: monthlyReleases.length, artists: artistNames.size },
-    limits: { releasesPerMonth: plan.monthlyReleaseLimit, artists: plan.artistLimit },
-    prices: { premium: PLAN_CONFIG.starter.amountZar },
-  };
-}
-
-function applyPaidPlan(userId: string, planId: PaidPlanId, reference: string): User | undefined {
-  const user = db.findUserById(userId);
-  if (!user || user.role !== 'client') return undefined;
-  if (user.lastPaymentReference === reference) return user;
-  const now = Date.now();
-  const currentExpiry = user.planExpiresAt ? new Date(user.planExpiresAt).getTime() : 0;
-  const base = Number.isFinite(currentExpiry) && currentExpiry > now ? currentExpiry : now;
-  const expiresAt = new Date(base + 30 * 24 * 60 * 60 * 1000).toISOString();
-  return db.updateUser(user.id, {
-    planId,
-    planExpiresAt: expiresAt,
-    planActivatedAt: new Date().toISOString(),
-    lastPaymentReference: reference,
-  });
-}
-
-async function verifyPaystackTransaction(reference: string) {
-  const secret = process.env.PAYSTACK_SECRET_KEY;
-  if (!secret) throw new Error('Paystack is not configured on the server yet. Add PAYSTACK_SECRET_KEY to your hosting environment.');
-  const response = await fetch(`https://api.paystack.co/transaction/verify/${encodeURIComponent(reference)}`, {
-    headers: { Authorization: `Bearer ${secret}`, Accept: 'application/json' },
-  });
-  const result: any = await response.json().catch(() => ({}));
-  if (!response.ok || !result?.status) throw new Error(result?.message || 'Paystack could not verify this payment.');
-  return result.data;
-}
-
-function activateFromVerifiedTransaction(data: any, expectedUserId: string) {
-  const metadata = data?.metadata || {};
-  const userId = String(metadata.user_id || metadata.userId || '');
-  const planId = String(metadata.plan_id || metadata.planId || '') as PaidPlanId;
-  if (data?.status !== 'success') throw new Error('Payment has not been completed successfully.');
-  if (userId !== expectedUserId) throw new Error('This payment does not belong to the signed-in account.');
-  if (!(planId in PLAN_CONFIG)) throw new Error('The paid plan on this transaction is invalid.');
-  const plan = PLAN_CONFIG[planId];
-  if (Number(data.amount) !== plan.amountKobo || String(data.currency || '').toUpperCase() !== 'ZAR') {
-    throw new Error('Payment amount or currency does not match the selected plan.');
-  }
-  const customerEmail = String(data.customer?.email || '').toLowerCase();
-  const user = db.findUserById(expectedUserId);
-  if (!user || customerEmail !== user.email.toLowerCase()) throw new Error('The payment email does not match your account email.');
-  const activated = applyPaidPlan(user.id, planId, String(data.reference || ''));
-  if (!activated) throw new Error('Could not activate the plan for this account.');
-  return activated;
-}
-
-// Paid-plan purchases remain deliberately disabled until Mid-Ama Promo confirms Paystack business approval.
-// Re-enable only after approval and an end-to-end test of live checkout, verification, and webhooks.
-const PAYSTACK_PLAN_PURCHASES_ENABLED = false;
-
-// Paystack checkout initialization. Amounts and plan entitlements are always determined server-side.
-apiRouter.post('/payments/paystack/initialize', authMiddleware, activeClientOnly, async (req: AuthenticatedRequest, res: Response) => {
-  if (!PAYSTACK_PLAN_PURCHASES_ENABLED) return res.status(503).json({ error: 'Paid plans are coming soon while Paystack completes business verification.' });
-  const user = req.user!;
-  if (user.role !== 'client') return res.status(403).json({ error: 'Only client accounts can purchase a plan.' });
-  const planId = String(req.body?.planId || '') as PaidPlanId;
-  if (planId !== 'starter') return res.status(400).json({ error: 'Choose the Premium plan.' });
-  if (!process.env.PAYSTACK_SECRET_KEY) return res.status(503).json({ error: 'Paystack is not configured yet. Add PAYSTACK_SECRET_KEY to the server environment before accepting payments.' });
-  try {
-    const plan = PLAN_CONFIG[planId];
-    const reference = `midama_${user.id}_${Date.now()}_${crypto.randomBytes(5).toString('hex')}`;
-    const baseUrl = (process.env.APP_URL || `${req.protocol}://${req.get('host')}`).replace(/\/$/, '');
-    const response = await fetch('https://api.paystack.co/transaction/initialize', {
-      method: 'POST',
-      headers: { Authorization: `Bearer ${process.env.PAYSTACK_SECRET_KEY}`, 'Content-Type': 'application/json', Accept: 'application/json' },
-      body: JSON.stringify({
-        email: user.email,
-        amount: plan.amountKobo,
-        currency: 'ZAR',
-        reference,
-        callback_url: `${baseUrl}/?payment=paystack&reference=${encodeURIComponent(reference)}`,
-        metadata: { user_id: user.id, plan_id: plan.id, plan_name: plan.name, billing_period_days: 30, service: 'Mid-Ama Promo™ music distribution' },
-      }),
-    });
-    const result: any = await response.json().catch(() => ({}));
-    if (!response.ok || !result?.status || !result?.data?.authorization_url) {
-      console.error('[Paystack] Initialize failed:', result?.message || response.status);
-      return res.status(502).json({ error: result?.message || 'Paystack could not start checkout. Please try again.' });
-    }
-    return res.json({ authorizationUrl: result.data.authorization_url, reference, planId, amount: plan.amountZar });
-  } catch (error: any) {
-    console.error('[Paystack] Initialize error:', error?.message || error);
-    return res.status(502).json({ error: 'Could not connect to Paystack. Please try again shortly.' });
-  }
-});
-
-apiRouter.get('/payments/plan', authMiddleware, (req: AuthenticatedRequest, res: Response) => {
-  if (req.user!.role !== 'client') return res.status(403).json({ error: 'This endpoint is for client accounts.' });
-  return res.json(planUsage(req.user!));
-});
-
-apiRouter.post('/payments/paystack/verify', authMiddleware, activeClientOnly, async (req: AuthenticatedRequest, res: Response) => {
-  if (!PAYSTACK_PLAN_PURCHASES_ENABLED) return res.status(503).json({ error: 'Paid plans are coming soon while Paystack completes business verification.' });
-  const reference = typeof req.body?.reference === 'string' ? req.body.reference.trim() : '';
-  if (!reference) return res.status(400).json({ error: 'Payment reference is required.' });
-  try {
-    const data = await verifyPaystackTransaction(reference);
-    const updated = activateFromVerifiedTransaction(data, req.user!.id);
-    const { passwordHash: _passwordHash, ...safeUser } = updated;
-    return res.json({ message: 'Payment verified and plan activated.', user: safeUser, plan: planUsage(updated) });
-  } catch (error: any) {
-    return res.status(400).json({ error: error?.message || 'Could not verify payment.' });
-  }
-});
-
-apiRouter.post('/payments/paystack/webhook', (req: Request, res: Response) => {
-  const secret = process.env.PAYSTACK_SECRET_KEY;
-  const signature = req.header('x-paystack-signature') || '';
-  const rawBody = (req as any).rawBody as Buffer | undefined;
-  if (!secret || !rawBody || !signature) return res.status(400).send('Invalid webhook request.');
-  const expected = crypto.createHmac('sha512', secret).update(rawBody).digest('hex');
-  const received = Buffer.from(signature, 'hex');
-  const expectedBuffer = Buffer.from(expected, 'hex');
-  if (received.length !== expectedBuffer.length || !crypto.timingSafeEqual(received, expectedBuffer)) return res.status(401).send('Invalid signature.');
-  const event = req.body;
-  if (PAYSTACK_PLAN_PURCHASES_ENABLED && event?.event === 'charge.success') {
-    try {
-      const metadata = event?.data?.metadata || {};
-      const userId = String(metadata.user_id || metadata.userId || '');
-      if (userId) activateFromVerifiedTransaction(event.data, userId);
-    } catch (error: any) {
-      console.error('[Paystack webhook] Could not activate plan:', error?.message || error);
-      // Acknowledge signed events; the user can still verify from the callback page.
-    }
-  }
-  return res.status(200).json({ received: true });
-});
-
-// ----------------------------------------------------
-// AUTH ROUTES
-// ----------------------------------------------------
-
 apiRouter.get('/auth/config', (_req: Request, res: Response) => res.json({ provider: 'resend', otpLength: 6 }));
 
 apiRouter.post('/auth/request-otp', async (req: Request, res: Response) => {
@@ -739,7 +560,7 @@ ${(release.statusHistory || []).map(h => `[${h.timestamp}] Status changed to ${h
 
 ================================================================================
 CONFIDENTIAL NOTICE: This document contains proprietary metadata submitted to MID-AMA PROMO™.
-Master ownership: Free and Premium plans are 100% artist-owned. Publishing rights are separate.
+Master ownership: artists retain their masters. Publishing rights are separate.
 ================================================================================
 `;
 
@@ -1113,12 +934,6 @@ apiRouter.get('/releases/:id', authMiddleware, (req: AuthenticatedRequest, res: 
 
 apiRouter.post('/releases', authMiddleware, activeClientOnly, async (req: AuthenticatedRequest, res: Response) => {
   const user = req.user!;
-  if (user.role === 'client') {
-    const usage = planUsage(user);
-    if (usage.limits.releasesPerMonth !== null && usage.usage.releasesThisMonth >= usage.limits.releasesPerMonth) {
-      return res.status(403).json({ error: `You have reached your ${usage.planName} plan limit of ${usage.limits.releasesPerMonth} releases this month. Upgrade your plan to submit more releases.`, code: 'PLAN_RELEASE_LIMIT', plan: usage });
-    }
-  }
   const {
     title,
     releaseType,
@@ -1205,22 +1020,6 @@ apiRouter.post('/releases', authMiddleware, activeClientOnly, async (req: Authen
     ...(Array.isArray(featuredArtistProfiles) ? featuredArtistProfiles : []),
     ...(Array.isArray(artistProfiles) ? artistProfiles : []),
   ];
-  if (user.role === 'client') {
-    const usage = planUsage(user);
-    if (usage.limits.artists !== null) {
-      const existingArtists = new Set([...(user.artistName || user.name ? [user.artistName || user.name] : []), ...db.getReleases().filter(r => r.userId === user.id).flatMap(releaseArtistNames)].map(n => n.toLocaleLowerCase()));
-      const incomingArtists = [
-        ...effectivePrimaryArtists,
-        ...(Array.isArray(featuredArtists) ? featuredArtists : []),
-        ...allArtistProfiles.map((p: any) => p?.name),
-        ...(Array.isArray(tracks) ? tracks.flatMap((t: any) => [t?.primaryArtist, ...(Array.isArray(t?.featuredArtists) ? t.featuredArtists : []), ...(Array.isArray(t?.artistProfiles) ? t.artistProfiles.map((p: any) => p?.name) : [])]) : []),
-      ].map((n: any) => String(n || '').trim()).filter(Boolean);
-      const combined = new Set([...existingArtists, ...incomingArtists.map(n => n.toLocaleLowerCase())]);
-      if (combined.size > usage.limits.artists) {
-        return res.status(403).json({ error: `Your ${usage.planName} plan allows up to ${usage.limits.artists} unique artist profiles. This release would bring your account to ${combined.size}. Upgrade your plan or remove artists you do not need.`, code: 'PLAN_ARTIST_LIMIT', plan: usage });
-      }
-    }
-  }
   for (const prof of allArtistProfiles) {
     if (!prof?.name?.trim()) return res.status(400).json({ error: 'Every artist must have a name.' });
     if (prof.spotifyProfileUrl && !isValidHttpUrl(prof.spotifyProfileUrl)) {
@@ -1271,6 +1070,20 @@ apiRouter.post('/releases', authMiddleware, activeClientOnly, async (req: Authen
     }
   }
 
+  for (let i = 0; i < tracks.length; i++) {
+    const track = tracks[i];
+    const uploadedAudioUrl = String(track.fileUrl || '');
+    if (!uploadedAudioUrl || !uploadedAudioUrl.startsWith('/api/assets/') && !uploadedAudioUrl.startsWith('/uploads/audio/')) {
+      return res.status(400).json({ error: `Track #${i + 1} must include an uploaded MP3 master.` });
+    }
+    const audioFilename = String(track.filename || '').toLowerCase();
+    if (!audioFilename.endsWith('.mp3')) return res.status(400).json({ error: `Track #${i + 1} audio must be an MP3 file.` });
+    const allCredits = [...(Array.isArray(track.composers) ? track.composers : []), ...(Array.isArray(track.producers) ? track.producers : []), ...(i === 0 ? (Array.isArray(composers) ? composers : []) : []), ...(i === 0 ? (Array.isArray(producers) ? producers : []) : [])];
+    if (allCredits.some((name: any) => String(name).trim().split(/\s+/).filter(Boolean).length < 2)) {
+      return res.status(400).json({ error: `Composer and producer credits for Track #${i + 1} must include a real first name and surname.` });
+    }
+  }
+
   const refNumber = generateRefNumber();
   const nowIso = new Date().toISOString();
 
@@ -1310,13 +1123,18 @@ apiRouter.post('/releases', authMiddleware, activeClientOnly, async (req: Authen
       trackNumber: t.trackNumber || index + 1,
       title: t.title.trim(),
       version: t.version || 'Original Mix',
-      filename: '',
-      storedFilename: undefined,
-      fileUrl: '',
-      fileSize: 0,
+      filename: String(t.filename || '').trim(),
+      storedFilename: t.storedFilename || undefined,
+      fileUrl: String(t.fileUrl || '').trim(),
+      fileSize: Number(t.fileSize || 0),
       duration: t.duration || 0,
       isrc: t.isrc || '',
       explicit: !!t.explicit,
+      genre: String(t.genre || genre || '').trim(),
+      subGenre: String(t.subGenre || subGenre || '').trim() || undefined,
+      language: String(t.language || language || '').trim(),
+      composers: Array.isArray(t.composers) ? t.composers.map((x: any) => String(x).trim()).filter(Boolean) : [],
+      producers: Array.isArray(t.producers) ? t.producers.map((x: any) => String(x).trim()).filter(Boolean) : [],
       primaryArtist: t.primaryArtist?.trim() || (releaseType === 'Single' ? (effectivePrimaryArtists[0] || user.name) : ''),
       primaryArtistSpotifyUrl: t.primaryArtistSpotifyUrl?.trim() || undefined,
       primaryArtistAppleMusicUrl: t.primaryArtistAppleMusicUrl?.trim() || undefined,
@@ -1406,6 +1224,68 @@ apiRouter.patch('/releases/:id/workflow-status', authMiddleware, adminOnly, (req
 });
 
 // Admin Approve Release
+// Client-submitted asset/metadata change requests for both catalogue-linked and submitted releases.
+apiRouter.post('/releases/:id/change-requests', authMiddleware, activeClientOnly, (req: AuthenticatedRequest, res: Response) => {
+  const release = db.findReleaseById(req.params.id);
+  if (!release) return res.status(404).json({ error: 'Release not found.' });
+  if (release.userId !== req.user!.id) return res.status(403).json({ error: 'You can only request changes to your own releases.' });
+  const type = String(req.body?.type || '') as 'audio' | 'metadata' | 'artwork';
+  if (!['audio', 'metadata', 'artwork'].includes(type)) return res.status(400).json({ error: 'Choose an audio, metadata or cover artwork change.' });
+  const message = String(req.body?.message || '').trim();
+  const trackId = String(req.body?.trackId || '').trim() || undefined;
+  if (type === 'metadata' && message.length < 5) return res.status(400).json({ error: 'Describe the metadata changes you need.' });
+  if (type === 'audio' && (!trackId || !release.tracks.some(track => track.id === trackId) || !String(req.body?.filename || '').toLowerCase().endsWith('.mp3') || !String(req.body?.fileUrl || '').startsWith('/api/assets/') && !String(req.body?.fileUrl || '').startsWith('/uploads/audio/'))) {
+    return res.status(400).json({ error: 'Choose a track and upload its replacement .mp3 file first.' });
+  }
+  if (type === 'artwork' && !String(req.body?.fileUrl || '').trim()) return res.status(400).json({ error: 'Upload the replacement cover artwork first.' });
+  const now = new Date().toISOString();
+  const changeRequest = {
+    id: `chg_${Date.now()}_${crypto.randomBytes(3).toString('hex')}`,
+    type, status: 'pending' as const, trackId, message,
+    fileUrl: req.body?.fileUrl, filename: req.body?.filename,
+    storedFilename: req.body?.storedFilename, fileSize: Number(req.body?.fileSize || 0),
+    createdAt: now, updatedAt: now,
+  };
+  const updated = db.updateRelease(release.id, { changeRequests: [...(release.changeRequests || []), changeRequest] });
+  return res.status(201).json({ message: 'Your change request has been submitted for review.', release: updated });
+});
+
+apiRouter.patch('/releases/:id/change-requests/:requestId', authMiddleware, adminOnly, (req: AuthenticatedRequest, res: Response) => {
+  const release = db.findReleaseById(req.params.id);
+  if (!release) return res.status(404).json({ error: 'Release not found.' });
+  const requests = [...(release.changeRequests || [])];
+  const index = requests.findIndex(item => item.id === req.params.requestId);
+  if (index < 0) return res.status(404).json({ error: 'Change request not found.' });
+  const status = String(req.body?.status || '') as 'processing' | 'approved' | 'rejected';
+  if (!['processing', 'approved', 'rejected'].includes(status)) return res.status(400).json({ error: 'Choose processing, approved or rejected.' });
+  const request = { ...requests[index], status, adminNote: String(req.body?.adminNote || '').trim() || undefined, updatedAt: new Date().toISOString() };
+  requests[index] = request;
+  let updates: any = { changeRequests: requests };
+  if (status === 'approved' && request.type === 'audio' && request.trackId) {
+    updates.tracks = release.tracks.map(track => track.id === request.trackId ? { ...track, fileUrl: request.fileUrl || track.fileUrl, filename: request.filename || track.filename, storedFilename: request.storedFilename || track.storedFilename, fileSize: request.fileSize || track.fileSize } : track);
+  }
+  if (status === 'approved' && request.type === 'artwork') {
+    updates.artworkUrl = request.fileUrl || release.artworkUrl;
+    updates.artworkFilename = request.filename || release.artworkFilename;
+    updates.storedArtworkFilename = request.storedFilename || release.storedArtworkFilename;
+  }
+  const updated = db.updateRelease(release.id, updates);
+  if (status === 'approved') {
+    const linkedCatalogue = db.getCatalogue().find(entry => entry.releaseId === release.id);
+    if (linkedCatalogue) {
+      const sync: any = {};
+      if (request.type === 'audio') sync.tracks = updates.tracks || release.tracks;
+      if (request.type === 'artwork') {
+        sync.artworkUrl = updates.artworkUrl || release.artworkUrl;
+        sync.artworkFilename = updates.artworkFilename || release.artworkFilename;
+        sync.storedArtworkFilename = updates.storedArtworkFilename || release.storedArtworkFilename;
+      }
+      if (Object.keys(sync).length) db.updateCatalogueEntry(linkedCatalogue.id, sync);
+    }
+  }
+  return res.json({ message: `Change request marked ${status}.`, release: updated });
+});
+
 apiRouter.post('/releases/:id/approve', authMiddleware, adminOnly, async (req: AuthenticatedRequest, res: Response) => {
   const existing = db.findReleaseById(req.params.id);
   if (!existing) return res.status(404).json({ error: 'Release not found.' });
@@ -2321,7 +2201,7 @@ apiRouter.post('/admin/clients/:id/access-session', authMiddleware, adminOnly, (
 
 // Admin update client status (enable/disable)
 apiRouter.patch('/admin/clients/:id', authMiddleware, adminOnly, (req: AuthenticatedRequest, res: Response) => {
-  const { status, name, realFirstName, realSurname, phone, disabledReason, planId } = req.body;
+  const { status, name, realFirstName, realSurname, phone, disabledReason } = req.body;
   const client = db.findUserById(req.params.id);
 
   if (!client || client.role !== 'client') {
@@ -2343,20 +2223,7 @@ apiRouter.patch('/admin/clients/:id', authMiddleware, adminOnly, (req: Authentic
   if (realFirstName !== undefined) updates.realFirstName = typeof realFirstName === 'string' ? realFirstName.trim() : '';
   if (realSurname !== undefined) updates.realSurname = typeof realSurname === 'string' ? realSurname.trim() : '';
   if (phone !== undefined) updates.phone = phone.trim();
-  if (planId !== undefined) {
-    if (!['free', 'starter'].includes(planId)) {
-      return res.status(400).json({ error: 'Choose Free or Premium.' });
-    }
-    updates.planId = planId;
-    if (planId === 'free') {
-      updates.planExpiresAt = null;
-      updates.planActivatedAt = null;
-    } else {
-      // Admin plan overrides are intended for testing/support and last 30 days.
-      updates.planExpiresAt = new Date(Date.now() + 30 * 24 * 60 * 60 * 1000).toISOString();
-      updates.planActivatedAt = new Date().toISOString();
-    }
-  }
+
 
   const updated = db.updateUser(client.id, updates);
   const { passwordHash, ...safeUser } = updated!;
@@ -2499,6 +2366,11 @@ function buildCatalogueEntryPayload(body: any, client: User, adminId: string, ex
     duration: Number(t.duration || 0),
     isrc: String(t.isrc || body.isrc || '').trim(),
     explicit: !!t.explicit,
+    genre: String(t.genre || body.genre || '').trim(),
+    subGenre: String(t.subGenre || body.subGenre || '').trim() || undefined,
+    language: String(t.language || body.language || '').trim(),
+    composers: Array.isArray(t.composers) ? t.composers.map((x: any) => String(x).trim()).filter(Boolean) : [],
+    producers: Array.isArray(t.producers) ? t.producers.map((x: any) => String(x).trim()).filter(Boolean) : [],
   })).filter((t: any) => t.title) : (existing?.tracks || []);
 
   const entry: CatalogueEntry = {
@@ -2553,9 +2425,45 @@ function buildCatalogueEntryPayload(body: any, client: User, adminId: string, ex
   if (!entry.artworkUrl) throw new Error('A square cover artwork image between 1500×1500 and 3000×3000 pixels is required for the catalogue record.');
   if (!entry.title) throw new Error('Song/release title is required.');
   if (!entry.primaryArtists.length) throw new Error('At least one primary artist is required.');
+  const catalogueCredits = [...(entry.composers || []), ...(entry.producers || []), ...(entry.tracks || []).flatMap((track: any) => [...(track.composers || []), ...(track.producers || [])])];
+  if (catalogueCredits.some(name => String(name).trim().split(/\s+/).filter(Boolean).length < 2)) {
+    throw new Error('Every composer and producer credit must include a real first name and surname.');
+  }
   if (!entry.catalogueReleaseDate) throw new Error('Original release date is required.');
-  if (!Number.isFinite(entry.royaltyAmount) || entry.royaltyAmount < 0) throw new Error('Enter a valid non-negative royalty amount.');
+  if (!Number.isFinite(entry.royaltyAmount) || entry.royaltyAmount <= 0) throw new Error('Assign a royalty amount greater than R0.00 to this catalogue record.');
   return entry;
+}
+
+function ensureCatalogueRelease(entry: CatalogueEntry, client: User, adminId: string): CatalogueEntry {
+  if (entry.releaseId) return entry;
+  const now = new Date().toISOString();
+  const release: Release = {
+    id: `rel_cat_${Date.now()}_${crypto.randomBytes(3).toString('hex')}`,
+    userId: client.id, userEmail: client.email, artistLabelName: entry.artistLabelName || client.name,
+    refNumber: generateRefNumber(), title: entry.title, releaseType: entry.releaseType,
+    primaryArtists: entry.primaryArtists || [], featuredArtists: entry.featuredArtists || [],
+    genre: entry.genre || '', subGenre: entry.subGenre, language: entry.language,
+    composers: entry.composers || [], producers: entry.producers || [],
+    targetReleaseDate: entry.catalogueReleaseDate || now.slice(0,10), previouslyReleased: true,
+    previousReleaseDetails: entry.previousReleaseDetails, cLine: entry.cLine, pLine: entry.pLine,
+    artworkUrl: entry.artworkUrl || '', artworkFilename: entry.artworkFilename || 'cover.jpg',
+    storedArtworkFilename: entry.storedArtworkFilename, artworkDimensions: entry.artworkDimensions,
+    tracks: (entry.tracks || []).map((track: any, index: number) => ({
+      ...track, id: track.id || `cat_track_${index + 1}`, trackNumber: index + 1,
+      filename: '', fileUrl: '', storedFilename: undefined, fileSize: 0,
+      genre: track.genre || entry.genre, subGenre: track.subGenre || entry.subGenre,
+      language: track.language || entry.language, composers: track.composers || entry.composers,
+      producers: track.producers || entry.producers,
+    })),
+    royaltyAmount: Number(entry.royaltyAmount || 0), clientNotes: entry.notes || '',
+    status: entry.distributionStatus === 'Rejected' ? 'Denied' : entry.distributionStatus === 'Delivered' ? 'Completed' : 'Review Passed',
+    allowPublicShare: true, submittedAt: now, updatedAt: now,
+    statusHistory: [{ status: entry.distributionStatus === 'Rejected' ? 'Denied' : entry.distributionStatus === 'Delivered' ? 'Completed' : 'Review Passed', note: 'Created from the administrator catalogue record maker.', timestamp: now, updatedBy: adminId }],
+  };
+  db.createRelease(release);
+  const linked = { ...entry, releaseId: release.id, updatedAt: now };
+  db.updateCatalogueEntry(entry.id, linked);
+  return linked;
 }
 
 apiRouter.post('/admin/catalogue', authMiddleware, adminOnly, (req: AuthenticatedRequest, res: Response) => {
@@ -2565,9 +2473,10 @@ apiRouter.post('/admin/catalogue', authMiddleware, adminOnly, (req: Authenticate
     const client = db.findUserById(String(userId));
     if (!client || client.role !== 'client') return res.status(404).json({ error: 'Client account not found.' });
 
-    const entry = buildCatalogueEntryPayload(req.body, client, req.user!.id);
+    let entry = buildCatalogueEntryPayload(req.body, client, req.user!.id);
     db.addCatalogueEntry(entry);
-    res.status(201).json({ message: 'Catalogue record created.', entry });
+    entry = ensureCatalogueRelease(entry, client, req.user!.id);
+    res.status(201).json({ message: 'Catalogue record created and linked to the client release workflow.', entry, release: entry.releaseId ? db.findReleaseById(entry.releaseId) : null });
   } catch (error: any) {
     res.status(400).json({ error: error?.message || 'Could not create catalogue record.' });
   }
@@ -2655,10 +2564,23 @@ apiRouter.patch('/admin/catalogue/:id', authMiddleware, adminOnly, (req: Authent
     const entry = buildCatalogueEntryPayload(req.body, client, existing.addedBy, existing);
     db.updateCatalogueEntry(existing.id, entry);
     // If this catalogue row is linked to a portal release, keep its single source of truth in sync.
-    if (existing.releaseId && req.body?.royaltyAmount !== undefined) {
-      db.updateRelease(existing.releaseId, { royaltyAmount: entry.royaltyAmount || 0 });
+    if (existing.releaseId) {
+      db.updateRelease(existing.releaseId, {
+        title: entry.title, artistLabelName: entry.artistLabelName, releaseType: entry.releaseType,
+        primaryArtists: entry.primaryArtists, featuredArtists: entry.featuredArtists,
+        genre: entry.genre, subGenre: entry.subGenre, language: entry.language,
+        composers: entry.composers, producers: entry.producers,
+        targetReleaseDate: entry.catalogueReleaseDate || new Date().toISOString().slice(0,10),
+        artworkUrl: entry.artworkUrl || '', artworkFilename: entry.artworkFilename || 'cover.jpg',
+        storedArtworkFilename: entry.storedArtworkFilename, artworkDimensions: entry.artworkDimensions,
+        tracks: (entry.tracks || []).map((track: any, index: number) => ({ ...track, id: track.id || `cat_track_${index+1}`, trackNumber: index+1, filename: '', fileUrl: '', storedFilename: undefined, fileSize: 0 })),
+        royaltyAmount: entry.royaltyAmount || 0,
+        status: entry.distributionStatus === 'Rejected' ? 'Denied' : entry.distributionStatus === 'Delivered' ? 'Completed' : 'Review Passed',
+      });
+    } else {
+      ensureCatalogueRelease(entry, client, req.user!.id);
     }
-    res.json({ message: 'Catalogue entry updated.', entry });
+    res.json({ message: 'Catalogue entry updated.', entry: db.findCatalogueById(entry.id) || entry });
   } catch (error: any) {
     res.status(400).json({ error: error?.message || 'Could not update catalogue entry.' });
   }

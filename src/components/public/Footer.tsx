@@ -127,7 +127,7 @@ export const Footer: React.FC<FooterProps> = ({
               Artwork: 1500×1500 to 3000×3000 pixels square JPG/PNG.
             </p>
             <p className="text-[11px] text-neutral-400 leading-normal">
-              Master ownership: Free and Premium plans provide 100% artist ownership.
+              Master ownership: artists retain 100% ownership of their masters.
             </p>
           </div>
 

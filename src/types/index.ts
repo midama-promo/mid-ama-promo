@@ -22,10 +22,7 @@ export interface User {
   /** Client-confirmed Spotify for Artists profile claim status. */
   spotifyProfileClaimed?: boolean;
   spotifyProfileClaimedAt?: string | null;
-  planId?: 'free' | 'starter' | 'pro';
   artistLibrary?: ArtistCredit[];
-  planExpiresAt?: string | null;
-  planActivatedAt?: string | null;
 }
 
 export type ReleaseStatus =
@@ -70,6 +67,26 @@ export interface TrackItem {
   primaryArtistAppleMusicUrl?: string;
   featuredArtists?: string[];
   artistProfiles?: ArtistCredit[];
+  genre?: string;
+  subGenre?: string;
+  language?: string;
+  composers?: string[];
+  producers?: string[];
+}
+
+export interface ReleaseChangeRequest {
+  id: string;
+  type: 'audio' | 'metadata' | 'artwork';
+  status: 'pending' | 'processing' | 'approved' | 'rejected';
+  trackId?: string;
+  message?: string;
+  fileUrl?: string;
+  filename?: string;
+  storedFilename?: string;
+  fileSize?: number;
+  createdAt: string;
+  updatedAt: string;
+  adminNote?: string;
 }
 
 export interface ReleaseDocumentItem {
@@ -136,6 +153,7 @@ export interface Release {
   submittedAt: string;
   updatedAt: string;
   statusHistory?: StatusHistoryItem[];
+  changeRequests?: ReleaseChangeRequest[];
 }
 
 
