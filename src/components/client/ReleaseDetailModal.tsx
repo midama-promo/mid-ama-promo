@@ -579,7 +579,7 @@ export const ReleaseDetailModal: React.FC<ReleaseDetailModalProps> = ({
               <AudioPlayer
                 src={activeTrack.fileUrl}
                 title={activeTrack.title}
-                artist={release.primaryArtists.join(', ')}
+                artist={activeTrack?.primaryArtist || activeTrack?.artistProfiles?.filter(a => a.role === 'primary').map(a => a.name).join(', ') || 'Mid-Ama Promo'}
                 version={activeTrack.version}
               />
             )}
@@ -608,7 +608,9 @@ export const ReleaseDetailModal: React.FC<ReleaseDetailModalProps> = ({
                         )}
                       </div>
                       <span className="text-[10px] text-neutral-400 font-mono">{t.version || 'Original Mix'}{t.filename ? ` · ${t.filename}` : ' · No master file'}</span>
-                      <span className="mt-1 block text-[10px] text-neutral-500">{[t.genre, t.subGenre, t.language].filter(Boolean).join(' · ') || 'Track metadata not specified'}{t.composers?.length ? ` · Composer: ${t.composers.join(', ')}` : ''}{t.producers?.length ? ` · Producer: ${t.producers.join(', ')}` : ''}</span>
+                      <span className="mt-1 block text-[10px] text-neutral-500">{[t.genre, t.subGenre, t.language].filter(Boolean).join(' · ') || 'Track metadata not specified'}{t.composers?.length ? ` · Composer: ${t.composers.join(', ')}` : ''}{t.producers?.length ? ` · Producer: ${t.producers.join(', ')}` : ''}{t.isrc ? ` · ISRC: ${t.isrc}` : ''}</span>
+                      <span className="mt-1 block text-[10px] text-neutral-400">Artists: {(t.artistProfiles || []).map(a => `${a.role === 'featured' ? 'feat. ' : ''}${a.name}`).join(', ') || t.primaryArtist || 'Not assigned'}</span>
+                      {(t.artistProfiles || []).some(a => a.spotifyProfileUrl || a.appleMusicProfileUrl) && <span className="mt-1 block text-[10px] text-neutral-500">{(t.artistProfiles || []).filter(a => a.spotifyProfileUrl || a.appleMusicProfileUrl).map(a => `${a.name}: ${[a.spotifyProfileUrl ? 'Spotify' : '', a.appleMusicProfileUrl ? 'Apple Music' : ''].filter(Boolean).join(' / ')}`).join(' · ')}</span>}
                     </div>
                   </div>
 

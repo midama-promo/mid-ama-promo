@@ -510,11 +510,8 @@ RELEASE IDENTIFICATION:
 Catalogue Reference:    ${release.refNumber}
 Release Title:          ${release.title}
 Release Type:           ${release.releaseType}
-Primary Artist(s):      ${release.primaryArtists.join(', ')}
-Featured Artist(s):     ${release.featuredArtists?.length ? release.featuredArtists.join(', ') : 'None'}
-Main Genre:             ${release.genre}
-Sub-Genre:              ${release.subGenre || 'Amapiano / Private School Piano'}
-Primary Language:       ${release.language || 'Zulu / English / Multilingual'}
+Track-level artists, genres and languages are listed independently below.
+Label Name:             ${release.artistLabelName}
 Target Release Date:    ${release.targetReleaseDate}
 Submission Timestamp:   ${release.submittedAt}
 Current Status:         ${release.status.toUpperCase()}
@@ -526,8 +523,7 @@ Artist / Record Label:  ${release.artistLabelName}
 Client Account Email:   ${release.userEmail}
 C-Line (Copyright):     ${release.cLine || `${new Date().getFullYear()} Mid-Ama Promo`}
 P-Line (Phonogram):     ${release.pLine || '℗ ' + new Date().getFullYear()}
-Composer(s):            ${release.composers?.length ? release.composers.join(', ') : release.primaryArtists.join(', ')}
-Producer(s):            ${release.producers?.length ? release.producers.join(', ') : release.primaryArtists.join(', ')}
+Composer and producer credits are recorded per track below.
 
 TECHNICAL QUALITY CONTROL AUDIT:
 --------------------------------------------------------------------------------
@@ -541,6 +537,13 @@ SUBMITTED MASTER TRACKLIST & ISRCs:
 --------------------------------------------------------------------------------
 ${release.tracks.map(t => `Track #${t.trackNumber}
   Title:      ${t.title}
+  Artists:    ${(t.artistProfiles || []).map((a: any) => `${a.role || 'artist'}: ${a.name}`).join(', ') || t.primaryArtist || 'Not supplied'}
+  Genre:      ${t.genre || 'Not supplied'}
+  Subgenre:   ${t.subGenre || 'Not supplied'}
+  Language:   ${t.language || 'Not supplied'}
+  Composers:  ${(t.composers || []).join(', ') || 'Not supplied'}
+  Producers:  ${(t.producers || []).join(', ') || 'Not supplied'}
+  ISRC:       ${t.isrc || 'Not supplied'}
   Version:    ${t.version || 'Original Mix'}
   Filename:   ${t.filename}
   File Size:  ${(t.fileSize / (1024 * 1024)).toFixed(2)} MB
@@ -968,22 +971,6 @@ apiRouter.post('/releases', authMiddleware, activeClientOnly, async (req: Authen
     return res.status(400).json({ error: 'Release type must be Single, EP, or Album.' });
   }
 
-  // Determine effective primary artists
-  const effectivePrimaryArtists: string[] = (
-    Array.isArray(primaryArtists) && primaryArtists.length > 0
-      ? primaryArtists
-      : Array.isArray(primaryArtistProfiles) && primaryArtistProfiles.length > 0
-      ? primaryArtistProfiles.map((p: any) => p.name)
-      : []
-  ).map((a: string) => (typeof a === 'string' ? a.trim() : '')).filter(Boolean);
-
-  if (effectivePrimaryArtists.length === 0) {
-    return res.status(400).json({ error: 'At least one primary artist is required.' });
-  }
-
-  if (!genre) {
-    return res.status(400).json({ error: 'Genre is required.' });
-  }
   if (!targetReleaseDate) {
     return res.status(400).json({ error: 'Target release date is required.' });
   }
@@ -1015,21 +1002,6 @@ apiRouter.post('/releases', authMiddleware, activeClientOnly, async (req: Authen
     }
   };
 
-  const allArtistProfiles = [
-    ...(Array.isArray(primaryArtistProfiles) ? primaryArtistProfiles : []),
-    ...(Array.isArray(featuredArtistProfiles) ? featuredArtistProfiles : []),
-    ...(Array.isArray(artistProfiles) ? artistProfiles : []),
-  ];
-  for (const prof of allArtistProfiles) {
-    if (!prof?.name?.trim()) return res.status(400).json({ error: 'Every artist must have a name.' });
-    if (prof.spotifyProfileUrl && !isValidHttpUrl(prof.spotifyProfileUrl)) {
-      return res.status(400).json({ error: `Spotify Artist Profile for "${prof.name}" must be a valid URL when provided.` });
-    }
-    if (prof.appleMusicProfileUrl && !isValidHttpUrl(prof.appleMusicProfileUrl)) {
-      return res.status(400).json({ error: `Apple Music Artist Profile for "${prof.name}" must be a valid URL when provided.` });
-    }
-  }
-
   if (!artworkUrl) {
     return res.status(400).json({ error: 'Cover artwork is required.' });
   }
@@ -1046,11 +1018,14 @@ apiRouter.post('/releases', authMiddleware, activeClientOnly, async (req: Authen
     if (!t.title || !t.title.trim()) {
       return res.status(400).json({ error: 'Every audio track must have a track title.' });
     }
-    if ((releaseType === 'EP' || releaseType === 'Album')) {
-      if (!t.primaryArtist?.trim()) return res.status(400).json({ error: `Track #${i + 1} requires a Primary Artist.` });
-      if (t.primaryArtistSpotifyUrl && !isValidHttpUrl(t.primaryArtistSpotifyUrl)) return res.status(400).json({ error: `Track #${i + 1} Spotify artist profile link must be a valid URL when provided.` });
-      if (t.primaryArtistAppleMusicUrl && !isValidHttpUrl(t.primaryArtistAppleMusicUrl)) return res.status(400).json({ error: `Track #${i + 1} Apple Music artist profile link must be a valid URL when provided.` });
+    if (!String(t.genre || '').trim() || !String(t.language || '').trim()) {
+      return res.status(400).json({ error: `Track #${i + 1} requires its own genre and language.` });
     }
+    const trackPrimaryProfiles = Array.isArray(t.artistProfiles) ? t.artistProfiles.filter((p: any) => p?.role === 'primary') : [];
+    const hasTrackPrimary = !!String(t.primaryArtist || '').trim() || trackPrimaryProfiles.some((p: any) => String(p?.name || '').trim());
+    if (!hasTrackPrimary) return res.status(400).json({ error: `Track #${i + 1} requires at least one track-level Primary Artist.` });
+    if (t.primaryArtistSpotifyUrl && !isValidHttpUrl(t.primaryArtistSpotifyUrl)) return res.status(400).json({ error: `Track #${i + 1} Spotify artist profile link must be a valid URL when provided.` });
+    if (t.primaryArtistAppleMusicUrl && !isValidHttpUrl(t.primaryArtistAppleMusicUrl)) return res.status(400).json({ error: `Track #${i + 1} Apple Music artist profile link must be a valid URL when provided.` });
     if (Array.isArray(t.artistProfiles)) {
       for (const ap of t.artistProfiles) {
         if (!ap?.name?.trim()) return res.status(400).json({ error: `Track #${i + 1} contains an artist without a name.` });
@@ -1059,15 +1034,6 @@ apiRouter.post('/releases', authMiddleware, activeClientOnly, async (req: Authen
       }
     }
 
-    // For EP/Episode and Album releases, require artist information for every song
-    if (releaseType === 'EP' || releaseType === 'Album') {
-      const hasSongArtist = !!t.primaryArtist?.trim();
-      if (!hasSongArtist) {
-        return res.status(400).json({
-          error: `Track #${i + 1} (${t.title || 'Untitled'}) requires a Primary Artist for ${releaseType === 'EP' ? 'Episode/EP' : 'Album'} releases.`
-        });
-      }
-    }
   }
 
   for (let i = 0; i < tracks.length; i++) {
@@ -1078,7 +1044,7 @@ apiRouter.post('/releases', authMiddleware, activeClientOnly, async (req: Authen
     }
     const audioFilename = String(track.filename || '').toLowerCase();
     if (!audioFilename.endsWith('.mp3')) return res.status(400).json({ error: `Track #${i + 1} audio must be an MP3 file.` });
-    const allCredits = [...(Array.isArray(track.composers) ? track.composers : []), ...(Array.isArray(track.producers) ? track.producers : []), ...(i === 0 ? (Array.isArray(composers) ? composers : []) : []), ...(i === 0 ? (Array.isArray(producers) ? producers : []) : [])];
+    const allCredits = [...(Array.isArray(track.composers) ? track.composers : []), ...(Array.isArray(track.producers) ? track.producers : [])];
     if (allCredits.some((name: any) => String(name).trim().split(/\s+/).filter(Boolean).length < 2)) {
       return res.status(400).json({ error: `Composer and producer credits for Track #${i + 1} must include a real first name and surname.` });
     }
@@ -1091,24 +1057,20 @@ apiRouter.post('/releases', authMiddleware, activeClientOnly, async (req: Authen
     id: `rel_${Date.now()}_${Math.random().toString(36).substring(2, 6)}`,
     userId: user.id,
     userEmail: user.email,
-    artistLabelName: user.name,
+    artistLabelName: 'Mid-Ama Promo',
     refNumber,
     title: title.trim(),
     releaseType,
-    primaryArtists: effectivePrimaryArtists,
-    featuredArtists: Array.isArray(featuredArtists)
-      ? featuredArtists.map((a: string) => a.trim()).filter(Boolean)
-      : Array.isArray(featuredArtistProfiles)
-      ? featuredArtistProfiles.map((p: any) => p.name).filter(Boolean)
-      : [],
-    primaryArtistProfiles: Array.isArray(primaryArtistProfiles) ? primaryArtistProfiles : undefined,
-    featuredArtistProfiles: Array.isArray(featuredArtistProfiles) ? featuredArtistProfiles : undefined,
-    artistProfiles: Array.isArray(artistProfiles) ? artistProfiles : undefined,
-    genre,
-    subGenre: subGenre || undefined,
-    language: language || 'Zulu / English',
-    composers: Array.isArray(composers) ? composers.map((c: string) => c.trim()).filter(Boolean) : [],
-    producers: Array.isArray(producers) ? producers.map((p: string) => p.trim()).filter(Boolean) : [],
+    primaryArtists: [...new Set(tracks.flatMap((t: any) => { const profiles = Array.isArray(t.artistProfiles) ? t.artistProfiles.filter((p: any) => p.role === 'primary').map((p: any) => String(p.name || '').trim()).filter(Boolean) : []; return profiles.length ? profiles : [String(t.primaryArtist || '').trim()]; }).filter(Boolean))],
+    featuredArtists: [...new Set(tracks.flatMap((t: any) => Array.isArray(t.featuredArtists) ? t.featuredArtists.map((a: any) => typeof a === 'string' ? a : a.name).filter(Boolean) : []))],
+    primaryArtistProfiles: undefined,
+    featuredArtistProfiles: undefined,
+    artistProfiles: undefined,
+    genre: '',
+    subGenre: undefined,
+    language: undefined,
+    composers: [],
+    producers: [],
     targetReleaseDate,
     previouslyReleased: !!previouslyReleased,
     previousReleaseDetails: previousReleaseDetails || undefined,
@@ -1130,15 +1092,15 @@ apiRouter.post('/releases', authMiddleware, activeClientOnly, async (req: Authen
       duration: t.duration || 0,
       isrc: t.isrc || '',
       explicit: !!t.explicit,
-      genre: String(t.genre || genre || '').trim(),
-      subGenre: String(t.subGenre || subGenre || '').trim() || undefined,
-      language: String(t.language || language || '').trim(),
+      genre: String(t.genre || '').trim(),
+      subGenre: String(t.subGenre || '').trim() || undefined,
+      language: String(t.language || '').trim(),
       composers: Array.isArray(t.composers) ? t.composers.map((x: any) => String(x).trim()).filter(Boolean) : [],
       producers: Array.isArray(t.producers) ? t.producers.map((x: any) => String(x).trim()).filter(Boolean) : [],
-      primaryArtist: t.primaryArtist?.trim() || (releaseType === 'Single' ? (effectivePrimaryArtists[0] || user.name) : ''),
+      primaryArtist: t.primaryArtist?.trim() || (Array.isArray(t.artistProfiles) ? t.artistProfiles.filter((p: any) => p.role === 'primary').map((p: any) => String(p.name || '').trim()).filter(Boolean).join(', ') : ''),
       primaryArtistSpotifyUrl: t.primaryArtistSpotifyUrl?.trim() || undefined,
       primaryArtistAppleMusicUrl: t.primaryArtistAppleMusicUrl?.trim() || undefined,
-      featuredArtists: Array.isArray(t.featuredArtists) ? t.featuredArtists.filter(Boolean) : [],
+      featuredArtists: Array.isArray(t.featuredArtists) ? t.featuredArtists.map((a: any) => typeof a === 'string' ? a : String(a?.name || '').trim()).filter(Boolean) : [],
       artistProfiles: Array.isArray(t.artistProfiles) ? t.artistProfiles : undefined,
     })),
     clientNotes: clientNotes || '',

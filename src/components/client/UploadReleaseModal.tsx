@@ -267,6 +267,8 @@ export const UploadReleaseModal: React.FC<UploadReleaseModalProps> = ({
           spotifyProfileCreateRequested: !!a.spotifyProfileCreateRequested,
           appleMusicProfileCreateRequested: !!a.appleMusicProfileCreateRequested,
         })),
+        genre: track.genre || '', subGenre: track.subGenre || '', language: track.language || '',
+        composers: track.composers || [], producers: track.producers || [],
       };
     }));
     setConfirmedAccuracy(false);
@@ -365,19 +367,6 @@ export const UploadReleaseModal: React.FC<UploadReleaseModalProps> = ({
     }
   };
 
-  // Prefill primary artist name from signed in user if empty
-  useEffect(() => {
-    if (user?.name && primaryArtistsList.length === 1 && !primaryArtistsList[0].name.trim()) {
-      setPrimaryArtistsList([
-        {
-          id: 'pa_1',
-          name: user.name,
-          spotifyProfileUrl: '',
-          appleMusicProfileUrl: '',
-        },
-      ]);
-    }
-  }, [user]);
 
   // Clean up object URLs on unmount
   useEffect(() => {
@@ -436,11 +425,13 @@ export const UploadReleaseModal: React.FC<UploadReleaseModalProps> = ({
           explicit: t.explicit,
           uploadedSuccess: t.uploadedSuccess,
           primaryArtist: t.primaryArtist,
+          primaryArtists: t.primaryArtists,
           primaryArtistSpotifyUrl: t.primaryArtistSpotifyUrl,
           primaryArtistAppleMusicUrl: t.primaryArtistAppleMusicUrl,
           primaryArtistSpotifyProfileCreateRequested: t.primaryArtistSpotifyProfileCreateRequested,
           primaryArtistAppleMusicProfileCreateRequested: t.primaryArtistAppleMusicProfileCreateRequested,
           featuredArtists: t.featuredArtists,
+          composers: t.composers, producers: t.producers, genre: t.genre, subGenre: t.subGenre, language: t.language, isrc: t.isrc,
         })),
         savedAt: new Date().toISOString(),
       };
@@ -922,9 +913,10 @@ export const UploadReleaseModal: React.FC<UploadReleaseModalProps> = ({
         version: 'Original Mix',
         file: null,
         explicit: false,
-        primaryArtist: primaryArtistsList[0]?.name || '',
-        primaryArtistSpotifyUrl: primaryArtistsList[0]?.spotifyProfileUrl || '',
-        primaryArtistAppleMusicUrl: primaryArtistsList[0]?.appleMusicProfileUrl || '',
+        primaryArtist: '',
+        primaryArtists: [{ name: '', spotifyProfileUrl: '', appleMusicProfileUrl: '', spotifyProfileCreateRequested: false, appleMusicProfileCreateRequested: false }],
+        primaryArtistSpotifyUrl: '',
+        primaryArtistAppleMusicUrl: '',
         primaryArtistSpotifyProfileCreateRequested: false,
         primaryArtistAppleMusicProfileCreateRequested: false,
         featuredArtists: [],
@@ -986,64 +978,6 @@ export const UploadReleaseModal: React.FC<UploadReleaseModalProps> = ({
       return false;
     }
 
-    if (!language.trim()) {
-      setSubmitError('Please select the release language.');
-      return false;
-    }
-    if ((composerFirstName.trim() || composerSurname.trim()) && (!composerFirstName.trim() || !composerSurname.trim())) {
-      setSubmitError('Complete both composer/songwriter first name and surname.');
-      return false;
-    }
-    if ((producerFirstName.trim() || producerSurname.trim()) && (!producerFirstName.trim() || !producerSurname.trim())) {
-      setSubmitError('Complete both producer first name and surname.');
-      return false;
-    }
-    if (composerFirstName.trim() && composerSurname.trim()) {
-      setSubmitError('Click Add to save the composer/songwriter credit before continuing.');
-      return false;
-    }
-    if (producerFirstName.trim() && producerSurname.trim()) {
-      setSubmitError('Click Add to save the producer credit before continuing.');
-      return false;
-    }
-
-    // Require Primary Artist
-    const hasPrimaryArtist = primaryArtistsList.some((a) => (a?.name || '').trim().length > 0);
-    if (!hasPrimaryArtist) {
-      setSubmitError('Please specify at least one Primary Artist name.');
-      return false;
-    }
-
-    // Validate URLs for Primary Artists
-    for (let i = 0; i < primaryArtistsList.length; i++) {
-      const a = primaryArtistsList[i];
-      if (a.spotifyProfileUrl && !isValidUrl(a.spotifyProfileUrl)) {
-        setSubmitError(`Spotify Artist Profile for "${a.name || `Primary Artist #${i + 1}`}" must be a valid URL when provided.`);
-        return false;
-      }
-      if (a.appleMusicProfileUrl && !isValidUrl(a.appleMusicProfileUrl)) {
-        setSubmitError(`Apple Music Artist Profile for "${a.name || `Primary Artist #${i + 1}`}" must be a valid URL when provided.`);
-        return false;
-      }
-    }
-
-    // Validate Featured Artists
-    for (let i = 0; i < featuredArtistsList.length; i++) {
-      const fa = featuredArtistsList[i];
-      if (!(fa?.name || '').trim()) {
-        setSubmitError(`Please provide the name for Featured Artist #${i + 1} or remove the row.`);
-        return false;
-      }
-      if (fa.spotifyProfileUrl && !isValidUrl(fa.spotifyProfileUrl)) {
-        setSubmitError(`Spotify Artist Profile for featured artist "${fa.name}" must be a valid URL when provided.`);
-        return false;
-      }
-      if (fa.appleMusicProfileUrl && !isValidUrl(fa.appleMusicProfileUrl)) {
-        setSubmitError(`Apple Music Artist Profile for featured artist "${fa.name}" must be a valid URL when provided.`);
-        return false;
-      }
-    }
-
     // Strict 7-Day Release Rule
     const parts = targetReleaseDate.split('-').map(Number);
     const selectedDate =
@@ -1079,8 +1013,6 @@ export const UploadReleaseModal: React.FC<UploadReleaseModalProps> = ({
       return false;
     }
 
-    const isEpOrAlbum = releaseType === 'EP' || releaseType === 'Album';
-    const mainPrimaryName = primaryArtistsList[0]?.name?.trim() || '';
 
     for (let i = 0; i < tracks.length; i++) {
       const t = tracks[i];
@@ -1088,11 +1020,15 @@ export const UploadReleaseModal: React.FC<UploadReleaseModalProps> = ({
         setSubmitError(`Please provide a track title for Track #${i + 1}.`);
         return false;
       }
+      if (!(t.genre || '').trim() || !(t.language || '').trim()) {
+        setSubmitError(`Track #${i + 1} requires its own genre and language.`);
+        return false;
+      }
       if (!t.fileUrl || !t.uploadedSuccess) {
         setSubmitError(`Upload the MP3 master for Track #${i + 1} before continuing.`);
         return false;
       }
-      for (const credit of [...(t.composers || []), ...(t.producers || []), ...(composers || []), ...(producers || [])]) {
+      for (const credit of [...(t.composers || []), ...(t.producers || [])]) {
         if (String(credit).trim().split(/\s+/).filter(Boolean).length < 2) {
           setSubmitError(`Every composer and producer credit must include a real first name and surname (Track #${i + 1}).`);
           return false;
@@ -1100,10 +1036,10 @@ export const UploadReleaseModal: React.FC<UploadReleaseModalProps> = ({
       }
             // For EP/Album releases, require at least one primary artist for every song.
       const songPrimaryArtists = getTrackPrimaryArtists(t);
-      if (isEpOrAlbum) {
+      {
         const namedPrimaryArtists = songPrimaryArtists.filter((a) => (a?.name || '').trim());
         if (namedPrimaryArtists.length === 0) {
-          setSubmitError(`Track #${i + 1} (${t.title}) requires at least one Primary Artist for ${releaseType === 'EP' ? 'EP' : 'Album'} releases.`);
+          setSubmitError(`Track #${i + 1} (${t.title}) requires at least one Primary Artist.`);
           return false;
         }
         for (let pIdx = 0; pIdx < songPrimaryArtists.length; pIdx++) {
@@ -1131,11 +1067,11 @@ export const UploadReleaseModal: React.FC<UploadReleaseModalProps> = ({
             setSubmitError(`Track #${i + 1} featured artist #${faIdx + 1} requires a name.`);
             return false;
           }
-          if (isEpOrAlbum && fa.spotifyProfileUrl && !isValidUrl(fa.spotifyProfileUrl)) {
+          if (fa.spotifyProfileUrl && !isValidUrl(fa.spotifyProfileUrl)) {
             setSubmitError(`Track #${i + 1} featured artist "${fa.name}" Spotify Artist Profile must be a valid URL when provided.`);
             return false;
           }
-          if (isEpOrAlbum && fa.appleMusicProfileUrl && !isValidUrl(fa.appleMusicProfileUrl)) {
+          if (fa.appleMusicProfileUrl && !isValidUrl(fa.appleMusicProfileUrl)) {
             setSubmitError(`Track #${i + 1} featured artist "${fa.name}" Apple Music Artist Profile must be a valid URL when provided.`);
             return false;
           }
@@ -1165,37 +1101,12 @@ export const UploadReleaseModal: React.FC<UploadReleaseModalProps> = ({
       setIsSubmitting(true);
       setSubmitError(null);
 
-      const effectivePrimaryArtists = primaryArtistsList.map((a) => (a?.name || '').trim()).filter(Boolean);
-      const effectiveFeaturedArtists = featuredArtistsList.map((a) => (a?.name || '').trim()).filter(Boolean);
-
-      const primaryArtistProfiles: ArtistCredit[] = primaryArtistsList
-        .filter((a) => (a?.name || '').trim())
-        .map((a) => ({
-          name: (a?.name || '').trim(),
-          role: 'primary',
-          spotifyProfileUrl: (a?.spotifyProfileUrl || '').trim() || undefined,
-          appleMusicProfileUrl: (a?.appleMusicProfileUrl || '').trim() || undefined,
-          spotifyProfileCreateRequested: !!a.spotifyProfileCreateRequested,
-          appleMusicProfileCreateRequested: !!a.appleMusicProfileCreateRequested,
-        }));
-
-      const featuredArtistProfiles: ArtistCredit[] = featuredArtistsList
-        .filter((a) => (a?.name || '').trim())
-        .map((a) => ({
-          name: (a?.name || '').trim(),
-          role: 'featured',
-          spotifyProfileUrl: (a?.spotifyProfileUrl || '').trim() || undefined,
-          appleMusicProfileUrl: (a?.appleMusicProfileUrl || '').trim() || undefined,
-          spotifyProfileCreateRequested: !!a.spotifyProfileCreateRequested,
-          appleMusicProfileCreateRequested: !!a.appleMusicProfileCreateRequested,
-        }));
-
       const finalTracks = tracks.map((t, idx) => {
         const trackPrimaryArtists = getTrackPrimaryArtists(t).filter((a) => (a?.name || '').trim());
-        const trackPrimary = trackPrimaryArtists.map((a) => (a?.name || '').trim()).join(', ') || effectivePrimaryArtists[0] || user?.name || 'Artist';
+        const trackPrimary = trackPrimaryArtists.map((a) => (a?.name || '').trim()).join(', ');
         const firstTrackPrimary = trackPrimaryArtists[0];
-        const trackSpotify = firstTrackPrimary?.spotifyProfileUrl?.trim() || t.primaryArtistSpotifyUrl?.trim() || primaryArtistProfiles[0]?.spotifyProfileUrl;
-        const trackApple = firstTrackPrimary?.appleMusicProfileUrl?.trim() || t.primaryArtistAppleMusicUrl?.trim() || primaryArtistProfiles[0]?.appleMusicProfileUrl;
+        const trackSpotify = firstTrackPrimary?.spotifyProfileUrl?.trim() || t.primaryArtistSpotifyUrl?.trim();
+        const trackApple = firstTrackPrimary?.appleMusicProfileUrl?.trim() || t.primaryArtistAppleMusicUrl?.trim();
 
         const songPrimaryProfiles: ArtistCredit[] = trackPrimaryArtists.map((pa) => ({
           name: (pa?.name || '').trim(),
@@ -1218,14 +1129,7 @@ export const UploadReleaseModal: React.FC<UploadReleaseModalProps> = ({
           }));
 
         const trackArtistProfiles: ArtistCredit[] = [
-          ...(songPrimaryProfiles.length > 0 ? songPrimaryProfiles : [{
-            name: trackPrimary,
-            role: 'primary' as const,
-            spotifyProfileUrl: trackSpotify || undefined,
-            appleMusicProfileUrl: trackApple || undefined,
-            spotifyProfileCreateRequested: !findSavedArtist(trackPrimary) && !!t.primaryArtistSpotifyProfileCreateRequested,
-            appleMusicProfileCreateRequested: !findSavedArtist(trackPrimary) && !!t.primaryArtistAppleMusicProfileCreateRequested,
-          }]),
+          ...songPrimaryProfiles,
           ...songFeaturedProfiles,
         ];
 
@@ -1238,11 +1142,11 @@ export const UploadReleaseModal: React.FC<UploadReleaseModalProps> = ({
           storedFilename: t.storedFilename || undefined,
           fileUrl: t.fileUrl || '',
           fileSize: t.fileSize || 0,
-          genre: t.genre?.trim() || genre,
-          subGenre: t.subGenre?.trim() || subGenre.trim() || undefined,
-          language: t.language?.trim() || language,
-          composers: t.composers || composers,
-          producers: t.producers || producers,
+          genre: t.genre?.trim() || '',
+          subGenre: t.subGenre?.trim() || undefined,
+          language: t.language?.trim() || '',
+          composers: t.composers || [],
+          producers: t.producers || [],
           isrc: t.isrc?.trim() || '',
           explicit: !!t.explicit,
           primaryArtist: trackPrimary,
@@ -1256,16 +1160,17 @@ export const UploadReleaseModal: React.FC<UploadReleaseModalProps> = ({
       const payload: Partial<Release> = {
         title: title.trim(),
         releaseType,
-        primaryArtists: effectivePrimaryArtists.length > 0 ? effectivePrimaryArtists : [user?.name || 'Artist'],
-        featuredArtists: effectiveFeaturedArtists,
-        primaryArtistProfiles,
-        featuredArtistProfiles,
-        artistProfiles: [...primaryArtistProfiles, ...featuredArtistProfiles],
-        genre,
-        subGenre: subGenre.trim() || undefined,
-        language: language.trim() || 'Zulu',
-        composers,
-        producers,
+        artistLabelName: 'Mid-Ama Promo',
+        primaryArtists: [...new Set(finalTracks.map((t: any) => t.primaryArtist).filter(Boolean))],
+        featuredArtists: [...new Set(finalTracks.flatMap((t: any) => t.featuredArtists || []))],
+        primaryArtistProfiles: undefined,
+        featuredArtistProfiles: undefined,
+        artistProfiles: undefined,
+        genre: '',
+        subGenre: undefined,
+        language: undefined,
+        composers: [],
+        producers: [],
         targetReleaseDate,
         previouslyReleased,
         previousReleaseDetails: previouslyReleased ? previousReleaseDetails : undefined,
@@ -1306,8 +1211,6 @@ export const UploadReleaseModal: React.FC<UploadReleaseModalProps> = ({
     onClose();
   };
 
-  const effectivePrimaryDisplay = primaryArtistsList.map((a) => (a?.name || '').trim()).filter(Boolean);
-  const effectiveFeaturedDisplay = featuredArtistsList.map((a) => (a?.name || '').trim()).filter(Boolean);
 
   return (
     <div className="fixed inset-0 z-50 flex items-center justify-center p-2 sm:p-4 bg-black/90 backdrop-blur-md overflow-y-auto animate-in fade-in duration-200">
@@ -1477,555 +1380,38 @@ export const UploadReleaseModal: React.FC<UploadReleaseModalProps> = ({
             </div>
           ) : (
             <div>
-              {/* STEP 1: METADATA & ARTIST FLOW */}
+              {/* STEP 1: RELEASE-LEVEL INFORMATION ONLY */}
               {step === 1 && (
                 <div className="space-y-5">
                   <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
                     <div>
-                      <label className="block text-xs font-semibold text-neutral-300 mb-1.5">
-                        Release Title <span className="text-red-500">*</span>
-                      </label>
-                      <input
-                        type="text"
-                        required
-                        value={title}
-                        onChange={(e) => setTitle(e.target.value)}
-                        placeholder="Enter the official release title"
-                        className="w-full bg-neutral-900 border border-neutral-800 rounded-xl px-3.5 py-2.5 text-xs sm:text-sm text-neutral-100 placeholder-neutral-500 focus:outline-none focus:border-red-600"
-                      />
+                      <label className="block text-xs font-semibold text-neutral-300 mb-1.5">Release Title <span className="text-red-500">*</span></label>
+                      <input type="text" required value={title} onChange={(e) => setTitle(e.target.value)} placeholder="Enter the official release title" className="w-full bg-neutral-900 border border-neutral-800 rounded-xl px-3.5 py-2.5 text-xs sm:text-sm text-neutral-100 placeholder-neutral-500 focus:outline-none focus:border-red-600" />
                     </div>
-
                     <div>
                       <label className="block text-xs font-semibold text-neutral-300 mb-1.5">Label Name</label>
-                      <input type="text" readOnly value={user?.name || ''} className="w-full bg-neutral-900/70 border border-neutral-800 rounded-xl px-3.5 py-2.5 text-xs sm:text-sm text-neutral-300 opacity-80 cursor-not-allowed" />
+                      <input type="text" readOnly value="Mid-Ama Promo" className="w-full bg-neutral-900/70 border border-neutral-800 rounded-xl px-3.5 py-2.5 text-xs sm:text-sm text-neutral-300 opacity-80 cursor-not-allowed" />
                     </div>
                     <div>
-                      <label className="block text-xs font-semibold text-neutral-300 mb-1.5">
-                        Release Type <span className="ml-1 text-[10px] font-normal text-neutral-500">(detected from track count)</span>
-                      </label>
-                      <select
-                        value={releaseType}
-                        disabled
-                        className="w-full bg-neutral-900 border border-neutral-800 rounded-xl px-3.5 py-2.5 text-xs sm:text-sm text-neutral-100 opacity-80 cursor-not-allowed"
-                      >
-                        <option value="Single">Single (1 Track)</option>
-                        <option value="EP">EP / Episode (2–6 Tracks)</option>
-                        <option value="Album">Album (7+ Tracks)</option>
+                      <label className="block text-xs font-semibold text-neutral-300 mb-1.5">Release Type <span className="ml-1 text-[10px] font-normal text-neutral-500">(detected from track count)</span></label>
+                      <select value={releaseType} disabled className="w-full bg-neutral-900 border border-neutral-800 rounded-xl px-3.5 py-2.5 text-xs sm:text-sm text-neutral-100 opacity-80 cursor-not-allowed">
+                        <option value="Single">Single (1 Track)</option><option value="EP">EP / Episode (2–6 Tracks)</option><option value="Album">Album (7+ Tracks)</option>
                       </select>
                     </div>
+                    <div>
+                      <label className="block text-xs font-semibold text-neutral-300 mb-1.5">Target Release Date <span className="text-red-500">*</span></label>
+                      <input type="date" required min={minTargetDate} value={targetReleaseDate} onChange={(e) => setTargetReleaseDate(e.target.value)} className="w-full bg-neutral-900 border border-neutral-800 rounded-xl px-3.5 py-2.5 text-xs sm:text-sm text-neutral-100 focus:outline-none focus:border-red-600" />
+                      <span className="block text-[10px] text-neutral-500 mt-1 font-mono">At least 7 days in advance (Earliest: {minTargetDate})</span>
+                    </div>
                   </div>
-
                   <div className="rounded-xl border border-neutral-800 bg-neutral-900/50 p-3 flex flex-col sm:flex-row sm:items-center gap-3">
                     {artworkPreviewUrl ? <img src={artworkPreviewUrl} alt="Selected release cover" className="h-16 w-16 rounded-lg border border-neutral-700 object-cover" /> : <div className="h-16 w-16 rounded-lg border border-dashed border-neutral-700 flex items-center justify-center text-neutral-500"><Disc className="h-6 w-6" /></div>}
-                    <div className="min-w-0 flex-1">
-                      <p className="text-xs font-bold text-neutral-200">Cover Artwork <span className="text-red-500">*</span></p>
-                      <p className="mt-1 text-[10px] text-neutral-500">Square JPG/PNG · 1500×1500 to 3000×3000 px · {artworkDimensions ? `${artworkDimensions.width}×${artworkDimensions.height}px` : 'No artwork selected'}</p>
-                      {artworkValidationError && <p className="mt-1 text-[10px] text-red-400">{artworkValidationError}</p>}
-                    </div>
-                    <label className="shrink-0 cursor-pointer rounded-lg border border-neutral-700 bg-neutral-950 px-3 py-2 text-[11px] font-bold text-neutral-200 hover:border-red-500">
-                      {artworkUploading ? 'Uploading…' : artworkPreviewUrl ? 'Replace Cover' : 'Choose Cover'}
-                      <input type="file" accept="image/jpeg,image/png" onChange={handleArtworkChange} disabled={artworkUploading} className="hidden" />
-                    </label>
+                    <div className="min-w-0 flex-1"><p className="text-xs font-bold text-neutral-200">Release Cover Artwork <span className="text-red-500">*</span></p><p className="mt-1 text-[10px] text-neutral-500">Square JPG/PNG · 1500×1500 to 3000×3000 px · {artworkDimensions ? `${artworkDimensions.width}×${artworkDimensions.height}px` : 'No artwork selected'}</p>{artworkValidationError && <p className="mt-1 text-[10px] text-red-400">{artworkValidationError}</p>}</div>
+                    <label className="shrink-0 cursor-pointer rounded-lg border border-neutral-700 bg-neutral-950 px-3 py-2 text-[11px] font-bold text-neutral-200 hover:border-red-500">{artworkUploading ? 'Uploading…' : artworkPreviewUrl ? 'Replace Cover' : 'Choose Cover'}<input type="file" accept="image/jpeg,image/png" onChange={handleArtworkChange} disabled={artworkUploading} className="hidden" /></label>
                   </div>
-
-                  {/* Flow Banner for EP / Album */}
-                  {(releaseType === 'EP' || releaseType === 'Album') && (
-                    <div className="p-3 bg-red-950/20 border border-red-900/40 rounded-xl flex items-start gap-2.5 text-xs text-neutral-300">
-                      <Info className="w-4 h-4 text-red-500 shrink-0 mt-0.5" />
-                      <div>
-                        <strong className="text-white block font-semibold">
-                          {releaseType === 'EP' ? 'Episode / EP' : 'Album'} Artist Workflow:
-                        </strong>
-                        <span>
-                          Step 1: Enter the release title, rights information, primary/secondary artists, composers and producers. For EPs and Albums, Step 3 lets you assign artists and their DSP profiles per track.
-                        </span>
-                      </div>
-                    </div>
-                  )}
-
-                  {/* Primary Artist(s) */}
-                  <div className="space-y-3">
-                    <div className="flex items-center justify-between">
-                      <label className="block text-xs font-semibold text-neutral-300">
-                        Primary Artist <span className="text-red-500">*</span>
-                      </label>
-                      <button
-                          type="button"
-                          onClick={handleAddPrimaryArtist}
-                          className="text-xs text-red-400 hover:text-red-300 flex items-center gap-1 font-semibold cursor-pointer"
-                        >
-                          <Plus className="w-3.5 h-3.5" />
-                          <span>Add Artist</span>
-                        </button>
-                    </div>
-                    {primaryArtistsList.map((artist, idx) => (
-                      <div
-                        key={artist.id}
-                        className="p-3.5 bg-neutral-900/60 border border-neutral-800 rounded-xl space-y-3"
-                      >
-                        <div className="flex items-center justify-between">
-                          <span className="text-xs font-bold text-neutral-300 font-mono">
-                            Primary Artist {primaryArtistsList.length > 1 ? `#${idx + 1}` : ''}
-                          </span>
-                          {primaryArtistsList.length > 1 && (
-                            <button
-                              type="button"
-                              onClick={() => handleRemovePrimaryArtist(idx)}
-                              className="text-neutral-500 hover:text-red-400 text-xs flex items-center gap-1 cursor-pointer"
-                            >
-                              <Trash2 className="w-3.5 h-3.5" />
-                              <span>Remove</span>
-                            </button>
-                          )}
-                        </div>
-
-                        <div>
-                          <label className="block text-[11px] font-semibold text-neutral-400 mb-1">
-                            Artist Name <span className="text-red-500">*</span>
-                          </label>
-                          <input
-                            type="text"
-                            required
-                            readOnly
-                            value={artist.name}
-                            onClick={() => openArtistDialog('primary')}
-                            placeholder="Click to search or create an artist"
-                            className="w-full bg-neutral-950 border border-neutral-800 rounded-xl px-3 py-2 text-xs sm:text-sm text-neutral-100 placeholder-neutral-500 focus:outline-none focus:border-red-600"
-                          />
-                        </div>
-
-                        {!artist.name.trim() ? <p className="text-[11px] text-neutral-500">Use Add Artist to create a new artist or select one from your saved library.</p> : findSavedArtist(artist.name) ? <p className="text-[11px] text-emerald-400">Saved artist selected — existing profile details will be reused automatically.</p> : (
-                          <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-                          <ArtistProfileField
-                            platform="spotify"
-                            url={artist.spotifyProfileUrl}
-                            createRequested={artist.spotifyProfileCreateRequested}
-                            onUrlChange={(value) => handleUpdatePrimaryArtist(idx, 'spotifyProfileUrl', value)}
-                            onCreateRequested={() => {
-                              setPrimaryArtistsList((current) => current.map((item, itemIdx) =>
-                                itemIdx === idx ? { ...item, spotifyProfileUrl: '', spotifyProfileCreateRequested: true } : item
-                              ));
-                            }}
-                            onUseExisting={() => handleUpdatePrimaryArtist(idx, 'spotifyProfileCreateRequested' as any, false)}
-                          />
-
-                          <ArtistProfileField
-                            platform="apple"
-                            url={artist.appleMusicProfileUrl}
-                            createRequested={artist.appleMusicProfileCreateRequested}
-                            onUrlChange={(value) => handleUpdatePrimaryArtist(idx, 'appleMusicProfileUrl', value)}
-                            onCreateRequested={() => {
-                              setPrimaryArtistsList((current) => current.map((item, itemIdx) =>
-                                itemIdx === idx ? { ...item, appleMusicProfileUrl: '', appleMusicProfileCreateRequested: true } : item
-                              ));
-                            }}
-                            onUseExisting={() => handleUpdatePrimaryArtist(idx, 'appleMusicProfileCreateRequested' as any, false)}
-                          />
-                        </div>
-                        )}
-                      </div>
-                    ))}
-                  </div>
-
-                  {/* Featured / Additional Artists Section */}
-                  <div className="space-y-3 pt-1">
-                    <div className="flex items-center justify-between">
-                      <div>
-                        <label className="block text-xs font-semibold text-neutral-300">
-                          Featured / Additional Artist(s) (Optional)
-                        </label>
-                        <p className="text-[11px] text-neutral-500">
-                          For new artists, add Spotify and Apple Music links or request profile creation. Saved artists reuse their existing profile details automatically.
-                        </p>
-                      </div>
-
-                      <button
-                        type="button"
-                        onClick={handleAddFeaturedArtist}
-                        className="px-3 py-1.5 bg-neutral-900 hover:bg-neutral-800 border border-neutral-700 text-neutral-200 hover:text-white text-xs font-semibold rounded-xl flex items-center gap-1.5 transition-colors cursor-pointer"
-                      >
-                        <Plus className="w-3.5 h-3.5 text-red-500" />
-                        <span>Add Artist</span>
-                      </button>
-                    </div>
-                    {featuredArtistsList.length > 0 && (
-                      <div className="space-y-3">
-                        {featuredArtistsList.map((artist, idx) => (
-                          <div
-                            key={artist.id}
-                            className="p-3.5 bg-neutral-900/40 border border-neutral-800 rounded-xl space-y-3"
-                          >
-                            <div className="flex items-center justify-between">
-                              <span className="text-xs font-semibold text-neutral-400 font-mono">
-                                Featured Artist #{idx + 1}
-                              </span>
-                              <button
-                                type="button"
-                                onClick={() => handleRemoveFeaturedArtist(idx)}
-                                className="text-neutral-500 hover:text-red-400 text-xs flex items-center gap-1 cursor-pointer"
-                              >
-                                <Trash2 className="w-3.5 h-3.5" />
-                                <span>Remove</span>
-                              </button>
-                            </div>
-
-                            <div>
-                              <label className="block text-[11px] font-semibold text-neutral-400 mb-1">
-                                Featured Artist Name <span className="text-red-500">*</span>
-                              </label>
-                              <input
-                                type="text"
-                                required
-                                readOnly
-                                value={artist.name}
-                                onClick={() => openArtistDialog('featured')}
-                                placeholder="Click to search or create an artist"
-                                className="w-full bg-neutral-950 border border-neutral-800 rounded-xl px-3 py-2 text-xs sm:text-sm text-neutral-100 placeholder-neutral-500 focus:outline-none focus:border-red-600"
-                              />
-                            </div>
-
-                            {findSavedArtist(artist.name) ? <p className="text-[11px] text-emerald-400">Saved artist selected — existing profile details will be reused automatically.</p> : (
-                              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-                              <ArtistProfileField
-                                platform="spotify"
-                                url={artist.spotifyProfileUrl}
-                                createRequested={artist.spotifyProfileCreateRequested}
-                                onUrlChange={(value) => handleUpdateFeaturedArtist(idx, 'spotifyProfileUrl', value)}
-                                onCreateRequested={() => {
-                                  setFeaturedArtistsList((current) => current.map((item, itemIdx) =>
-                                    itemIdx === idx ? { ...item, spotifyProfileUrl: '', spotifyProfileCreateRequested: true } : item
-                                  ));
-                                }}
-                                onUseExisting={() => handleUpdateFeaturedArtist(idx, 'spotifyProfileCreateRequested' as any, false)}
-                              />
-
-                              <ArtistProfileField
-                                platform="apple"
-                                url={artist.appleMusicProfileUrl}
-                                createRequested={artist.appleMusicProfileCreateRequested}
-                                onUrlChange={(value) => handleUpdateFeaturedArtist(idx, 'appleMusicProfileUrl', value)}
-                                onCreateRequested={() => {
-                                  setFeaturedArtistsList((current) => current.map((item, itemIdx) =>
-                                    itemIdx === idx ? { ...item, appleMusicProfileUrl: '', appleMusicProfileCreateRequested: true } : item
-                                  ));
-                                }}
-                                onUseExisting={() => handleUpdateFeaturedArtist(idx, 'appleMusicProfileCreateRequested' as any, false)}
-                              />
-                              </div>
-                              )}
-                            </div>
-                        ))}
-
-                        <button
-                          type="button"
-                          onClick={handleAddFeaturedArtist}
-                          className="w-full py-2 bg-neutral-900/40 hover:bg-neutral-900 border border-dashed border-neutral-800 hover:border-neutral-700 text-neutral-300 hover:text-white text-xs font-semibold rounded-xl flex items-center justify-center gap-1.5 transition-colors cursor-pointer"
-                        >
-                          <Plus className="w-3.5 h-3.5 text-red-500" />
-                          <span>Add Artist</span>
-                        </button>
-                      </div>
-                    )}
-                  </div>
-
-                  {/* Genre, Language, Target Date */}
-                  <div className="grid grid-cols-1 sm:grid-cols-3 gap-4 pt-2 border-t border-neutral-900">
-                    <div>
-                      <label className="block text-xs font-semibold text-neutral-300 mb-1.5">
-                        Genre <span className="text-red-500">*</span>
-                      </label>
-                      <select
-                        value={genre}
-                        onChange={(e) => setGenre(e.target.value)}
-                        className="w-full bg-neutral-900 border border-neutral-800 rounded-xl px-3.5 py-2.5 text-xs sm:text-sm text-neutral-100 focus:outline-none focus:border-red-600"
-                      >
-                        <option value="Amapiano">Amapiano</option>
-                        <option value="Afro Tech">Afro Tech</option>
-                        <option value="Deep House">Deep House</option>
-                        <option value="Afro House">Afro House</option>
-                        <option value="Gqom">Gqom</option>
-                        <option value="Afrobeat">Afrobeat</option>
-                        <option value="Afro Pop">Afro Pop</option>
-                        <option value="Kwaito">Kwaito</option>
-                        <option value="Electronic">Electronic</option>
-                      </select>
-                    </div>
-
-                    <div>
-                      <label className="block text-xs font-semibold text-neutral-300 mb-1.5">
-                        Release Language <span className="text-red-500">*</span>
-                      </label>
-                      <select
-                        required
-                        value={language}
-                        onChange={(e) => setLanguage(e.target.value)}
-                        className="w-full bg-neutral-900 border border-neutral-800 rounded-xl px-3.5 py-2.5 text-xs sm:text-sm text-neutral-100 focus:outline-none focus:border-red-600"
-                      >
-                        <option value="" disabled>Select release language</option>
-                        <option value="Afar">Afar</option>
-                        <option value="Abkhazian">Abkhazian</option>
-                        <option value="Afrikaans">Afrikaans</option>
-                        <option value="Akan">Akan</option>
-                        <option value="Amharic">Amharic</option>
-                        <option value="Arabic">Arabic</option>
-                        <option value="Aragonese">Aragonese</option>
-                        <option value="Assamese">Assamese</option>
-                        <option value="Avaric">Avaric</option>
-                        <option value="Avestan">Avestan</option>
-                        <option value="Aymara">Aymara</option>
-                        <option value="Azerbaijani">Azerbaijani</option>
-                        <option value="Bashkir">Bashkir</option>
-                        <option value="Bambara">Bambara</option>
-                        <option value="Belarusian">Belarusian</option>
-                        <option value="Bengali">Bengali</option>
-                        <option value="Bislama">Bislama</option>
-                        <option value="Tibetan">Tibetan</option>
-                        <option value="Bosnian">Bosnian</option>
-                        <option value="Breton">Breton</option>
-                        <option value="Bulgarian">Bulgarian</option>
-                        <option value="Catalan">Catalan</option>
-                        <option value="Czech">Czech</option>
-                        <option value="Chamorro">Chamorro</option>
-                        <option value="Chechen">Chechen</option>
-                        <option value="Church Slavic">Church Slavic</option>
-                        <option value="Chuvash">Chuvash</option>
-                        <option value="Cornish">Cornish</option>
-                        <option value="Corsican">Corsican</option>
-                        <option value="Cree">Cree</option>
-                        <option value="Welsh">Welsh</option>
-                        <option value="Danish">Danish</option>
-                        <option value="German">German</option>
-                        <option value="Dhivehi">Dhivehi</option>
-                        <option value="Dzongkha">Dzongkha</option>
-                        <option value="Modern Greek (1453-)">Modern Greek (1453-)</option>
-                        <option value="English">English</option>
-                        <option value="Esperanto">Esperanto</option>
-                        <option value="Estonian">Estonian</option>
-                        <option value="Basque">Basque</option>
-                        <option value="Ewe">Ewe</option>
-                        <option value="Faroese">Faroese</option>
-                        <option value="Persian">Persian</option>
-                        <option value="Fijian">Fijian</option>
-                        <option value="Finnish">Finnish</option>
-                        <option value="French">French</option>
-                        <option value="Western Frisian">Western Frisian</option>
-                        <option value="Fulah">Fulah</option>
-                        <option value="Scottish Gaelic">Scottish Gaelic</option>
-                        <option value="Irish">Irish</option>
-                        <option value="Galician">Galician</option>
-                        <option value="Manx">Manx</option>
-                        <option value="Guarani">Guarani</option>
-                        <option value="Gujarati">Gujarati</option>
-                        <option value="Haitian">Haitian</option>
-                        <option value="Hausa">Hausa</option>
-                        <option value="Serbo-Croatian">Serbo-Croatian</option>
-                        <option value="Hebrew">Hebrew</option>
-                        <option value="Herero">Herero</option>
-                        <option value="Hindi">Hindi</option>
-                        <option value="Hiri Motu">Hiri Motu</option>
-                        <option value="Croatian">Croatian</option>
-                        <option value="Hungarian">Hungarian</option>
-                        <option value="Armenian">Armenian</option>
-                        <option value="Igbo">Igbo</option>
-                        <option value="Ido">Ido</option>
-                        <option value="Sichuan Yi">Sichuan Yi</option>
-                        <option value="Inuktitut">Inuktitut</option>
-                        <option value="Interlingue">Interlingue</option>
-                        <option value="Interlingua (International Auxiliary Language Association)">Interlingua (International Auxiliary Language Association)</option>
-                        <option value="Indonesian">Indonesian</option>
-                        <option value="Inupiaq">Inupiaq</option>
-                        <option value="Icelandic">Icelandic</option>
-                        <option value="Italian">Italian</option>
-                        <option value="Javanese">Javanese</option>
-                        <option value="Japanese">Japanese</option>
-                        <option value="Kalaallisut">Kalaallisut</option>
-                        <option value="Kannada">Kannada</option>
-                        <option value="Kashmiri">Kashmiri</option>
-                        <option value="Georgian">Georgian</option>
-                        <option value="Kanuri">Kanuri</option>
-                        <option value="Kazakh">Kazakh</option>
-                        <option value="Khmer">Khmer</option>
-                        <option value="Kikuyu">Kikuyu</option>
-                        <option value="Kinyarwanda">Kinyarwanda</option>
-                        <option value="Kirghiz">Kirghiz</option>
-                        <option value="Komi">Komi</option>
-                        <option value="Kongo">Kongo</option>
-                        <option value="Korean">Korean</option>
-                        <option value="Kuanyama">Kuanyama</option>
-                        <option value="Kurdish">Kurdish</option>
-                        <option value="Lao">Lao</option>
-                        <option value="Latin">Latin</option>
-                        <option value="Latvian">Latvian</option>
-                        <option value="Limburgan">Limburgan</option>
-                        <option value="Lingala">Lingala</option>
-                        <option value="Lithuanian">Lithuanian</option>
-                        <option value="Luxembourgish">Luxembourgish</option>
-                        <option value="Luba-Katanga">Luba-Katanga</option>
-                        <option value="Ganda">Ganda</option>
-                        <option value="Marshallese">Marshallese</option>
-                        <option value="Malayalam">Malayalam</option>
-                        <option value="Marathi">Marathi</option>
-                        <option value="Macedonian">Macedonian</option>
-                        <option value="Malagasy">Malagasy</option>
-                        <option value="Maltese">Maltese</option>
-                        <option value="Mongolian">Mongolian</option>
-                        <option value="Maori">Maori</option>
-                        <option value="Malay (macrolanguage)">Malay (macrolanguage)</option>
-                        <option value="Burmese">Burmese</option>
-                        <option value="Nauru">Nauru</option>
-                        <option value="Navajo">Navajo</option>
-                        <option value="South Ndebele">South Ndebele</option>
-                        <option value="North Ndebele">North Ndebele</option>
-                        <option value="Ndonga">Ndonga</option>
-                        <option value="Nepali (macrolanguage)">Nepali (macrolanguage)</option>
-                        <option value="Dutch">Dutch</option>
-                        <option value="Norwegian Nynorsk">Norwegian Nynorsk</option>
-                        <option value="Norwegian Bokmål">Norwegian Bokmål</option>
-                        <option value="Norwegian">Norwegian</option>
-                        <option value="Nyanja">Nyanja</option>
-                        <option value="Occitan (post 1500)">Occitan (post 1500)</option>
-                        <option value="Ojibwa">Ojibwa</option>
-                        <option value="Oriya (macrolanguage)">Oriya (macrolanguage)</option>
-                        <option value="Oromo">Oromo</option>
-                        <option value="Ossetian">Ossetian</option>
-                        <option value="Panjabi">Panjabi</option>
-                        <option value="Pali">Pali</option>
-                        <option value="Polish">Polish</option>
-                        <option value="Portuguese">Portuguese</option>
-                        <option value="Pushto">Pushto</option>
-                        <option value="Quechua">Quechua</option>
-                        <option value="Romansh">Romansh</option>
-                        <option value="Romanian">Romanian</option>
-                        <option value="Rundi">Rundi</option>
-                        <option value="Russian">Russian</option>
-                        <option value="Sango">Sango</option>
-                        <option value="Sanskrit">Sanskrit</option>
-                        <option value="Sinhala">Sinhala</option>
-                        <option value="Slovak">Slovak</option>
-                        <option value="Slovenian">Slovenian</option>
-                        <option value="Northern Sami">Northern Sami</option>
-                        <option value="Samoan">Samoan</option>
-                        <option value="Shona">Shona</option>
-                        <option value="Sindhi">Sindhi</option>
-                        <option value="Somali">Somali</option>
-                        <option value="Southern Sotho">Southern Sotho</option>
-                        <option value="Spanish">Spanish</option>
-                        <option value="Albanian">Albanian</option>
-                        <option value="Sardinian">Sardinian</option>
-                        <option value="Serbian">Serbian</option>
-                        <option value="Swati">Swati</option>
-                        <option value="Sundanese">Sundanese</option>
-                        <option value="Swahili (macrolanguage)">Swahili (macrolanguage)</option>
-                        <option value="Swedish">Swedish</option>
-                        <option value="Tahitian">Tahitian</option>
-                        <option value="Tamil">Tamil</option>
-                        <option value="Tatar">Tatar</option>
-                        <option value="Telugu">Telugu</option>
-                        <option value="Tajik">Tajik</option>
-                        <option value="Tagalog">Tagalog</option>
-                        <option value="Thai">Thai</option>
-                        <option value="Tigrinya">Tigrinya</option>
-                        <option value="Tonga (Tonga Islands)">Tonga (Tonga Islands)</option>
-                        <option value="Tswana">Tswana</option>
-                        <option value="Tsonga">Tsonga</option>
-                        <option value="Turkmen">Turkmen</option>
-                        <option value="Turkish">Turkish</option>
-                        <option value="Twi">Twi</option>
-                        <option value="Uighur">Uighur</option>
-                        <option value="Ukrainian">Ukrainian</option>
-                        <option value="Urdu">Urdu</option>
-                        <option value="Uzbek">Uzbek</option>
-                        <option value="Venda">Venda</option>
-                        <option value="Vietnamese">Vietnamese</option>
-                        <option value="Volapük">Volapük</option>
-                        <option value="Walloon">Walloon</option>
-                        <option value="Wolof">Wolof</option>
-                        <option value="Xhosa">Xhosa</option>
-                        <option value="Yiddish">Yiddish</option>
-                        <option value="Yoruba">Yoruba</option>
-                        <option value="Zhuang">Zhuang</option>
-                        <option value="Chinese">Chinese</option>
-                        <option value="Zulu">Zulu</option>
-                        <option value="isiNdebele">isiNdebele</option>
-                        <option value="isiXhosa">isiXhosa</option>
-                        <option value="isiZulu">isiZulu</option>
-                        <option value="Sepedi">Sepedi</option>
-                        <option value="Sesotho">Sesotho</option>
-                        <option value="Setswana">Setswana</option>
-                        <option value="siSwati">siSwati</option>
-                        <option value="Tshivenda">Tshivenda</option>
-                        <option value="itsonga">itsonga</option>
-                      </select>
-                    </div>
-
-                    <div>
-                      <label className="block text-xs font-semibold text-neutral-300 mb-1.5">
-                        Target Release Date <span className="text-red-500">*</span>
-                      </label>
-                      <input
-                        type="date"
-                        required
-                        min={minTargetDate}
-                        value={targetReleaseDate}
-                        onChange={(e) => setTargetReleaseDate(e.target.value)}
-                        className="w-full bg-neutral-900 border border-neutral-800 rounded-xl px-3.5 py-2.5 text-xs sm:text-sm text-neutral-100 focus:outline-none focus:border-red-600"
-                      />
-                      <span className="block text-[10px] text-neutral-500 mt-1 font-mono">
-                        At least 7 days in advance (Earliest: {minTargetDate})
-                      </span>
-                    </div>
-                  </div>
-
-                  {/* Composers & Producers — legal names only; never prefill with artist names */}
-                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
-                    <div className="space-y-2">
-                      <label className="block text-xs font-semibold text-neutral-300">
-                        Composer(s) / Songwriter(s) — real first name and surname *
-                      </label>
-                      <div className="grid grid-cols-2 gap-2">
-                        <input type="text" value={composerFirstName} onChange={e => setComposerFirstName(e.target.value)} placeholder="First name *" className="min-w-0 bg-neutral-900 border border-neutral-800 rounded-xl px-3 py-2 text-xs text-neutral-100 focus:outline-none focus:border-red-600" />
-                        <input type="text" value={composerSurname} onChange={e => setComposerSurname(e.target.value)} placeholder="Surname *" className="min-w-0 bg-neutral-900 border border-neutral-800 rounded-xl px-3 py-2 text-xs text-neutral-100 focus:outline-none focus:border-red-600" />
-                      </div>
-                      <button type="button" onClick={handleAddComposer} className="px-3 py-1.5 bg-neutral-800 hover:bg-neutral-700 text-neutral-200 text-xs rounded-xl cursor-pointer">Add</button>
-                      {composers.length > 0 && <div className="flex flex-wrap gap-1.5">{composers.map((c, i) => <span key={`${c}-${i}`} className="inline-flex items-center gap-1 px-2.5 py-0.5 bg-neutral-900 border border-neutral-800 text-neutral-300 text-[11px] rounded"><span>{c}</span><button type="button" onClick={() => handleRemoveComposer(i)} className="text-neutral-500 hover:text-red-400">×</button></span>)}</div>}
-                    </div>
-                    <div className="space-y-2">
-                      <label className="block text-xs font-semibold text-neutral-300">
-                        Producer(s) — real first name and surname *
-                      </label>
-                      <div className="grid grid-cols-2 gap-2">
-                        <input type="text" value={producerFirstName} onChange={e => setProducerFirstName(e.target.value)} placeholder="First name *" className="min-w-0 bg-neutral-900 border border-neutral-800 rounded-xl px-3 py-2 text-xs text-neutral-100 focus:outline-none focus:border-red-600" />
-                        <input type="text" value={producerSurname} onChange={e => setProducerSurname(e.target.value)} placeholder="Surname *" className="min-w-0 bg-neutral-900 border border-neutral-800 rounded-xl px-3 py-2 text-xs text-neutral-100 focus:outline-none focus:border-red-600" />
-                      </div>
-                      <button type="button" onClick={handleAddProducer} className="px-3 py-1.5 bg-neutral-800 hover:bg-neutral-700 text-neutral-200 text-xs rounded-xl cursor-pointer">Add</button>
-                      {producers.length > 0 && <div className="flex flex-wrap gap-1.5">{producers.map((p, i) => <span key={`${p}-${i}`} className="inline-flex items-center gap-1 px-2.5 py-0.5 bg-neutral-900 border border-neutral-800 text-neutral-300 text-[11px] rounded"><span>{p}</span><button type="button" onClick={() => handleRemoveProducer(i)} className="text-neutral-500 hover:text-red-400">×</button></span>)}</div>}
-                    </div>
-                  </div>
-
-                  {/* Copyright Notices */}
                   <div className="grid grid-cols-1 sm:grid-cols-2 gap-4 pt-2 border-t border-neutral-900">
-                    <div>
-                      <label className="block text-xs font-semibold text-neutral-400 mb-1">
-                        C-Line (Copyright Notice — fixed)
-                      </label>
-                      <input
-                        type="text"
-                        value={cLine}
-                        readOnly
-                        className="w-full bg-neutral-900 border border-neutral-800 rounded-xl px-3 py-2 text-xs text-neutral-300 font-mono"
-                      />
-                    </div>
-                    <div>
-                      <label className="block text-xs font-semibold text-neutral-400 mb-1">
-                        P-Line (Sound Recording Notice — fixed)
-                      </label>
-                      <input
-                        type="text"
-                        value={pLine}
-                        readOnly
-                        className="w-full bg-neutral-900 border border-neutral-800 rounded-xl px-3 py-2 text-xs text-neutral-300 font-mono"
-                      />
-                    </div>
+                    <div><label className="block text-xs font-semibold text-neutral-400 mb-1">C-Line (Copyright Notice — fixed)</label><input type="text" value={cLine} readOnly className="w-full bg-neutral-900 border border-neutral-800 rounded-xl px-3 py-2 text-xs text-neutral-300 font-mono" /></div>
+                    <div><label className="block text-xs font-semibold text-neutral-400 mb-1">P-Line (Sound Recording Notice — fixed)</label><input type="text" value={pLine} readOnly className="w-full bg-neutral-900 border border-neutral-800 rounded-xl px-3 py-2 text-xs text-neutral-300 font-mono" /></div>
                   </div>
                 </div>
               )}
@@ -2261,7 +1647,7 @@ export const UploadReleaseModal: React.FC<UploadReleaseModalProps> = ({
                           </div>
                         </div>
 
-                        {(releaseType === 'EP' || releaseType === 'Album') && (<>
+                        <>
                         {/* Per-Song Artist Metadata (Required for EP & Album releases, customizable for all) */}
                         <div className="p-3 bg-neutral-950/60 border border-neutral-800/80 rounded-xl space-y-3">
                           <div className="flex items-center justify-between">
@@ -2399,17 +1785,21 @@ export const UploadReleaseModal: React.FC<UploadReleaseModalProps> = ({
                           )}
                         </div>
 
-                          </>)}
-
-
+                        </>
 
                         {/* Track-level metadata: every song keeps its own values. */}
                         <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 rounded-xl border border-neutral-800/80 bg-neutral-950/40 p-3">
                           <label className="text-[11px] text-neutral-400">Track Genre
-                            <input value={track.genre || ''} onChange={e => setTracks(current => current.map((item,i) => i === idx ? {...item, genre:e.target.value} : item))} placeholder={genre || 'Genre'} className="mt-1 w-full rounded-lg border border-neutral-800 bg-neutral-950 px-3 py-2 text-xs text-neutral-100" />
+                            <input value={track.genre || ''} onChange={e => setTracks(current => current.map((item,i) => i === idx ? {...item, genre:e.target.value} : item))} placeholder="Genre" className="mt-1 w-full rounded-lg border border-neutral-800 bg-neutral-950 px-3 py-2 text-xs text-neutral-100" />
                           </label>
                           <label className="text-[11px] text-neutral-400">Track Language
-                            <input value={track.language || ''} onChange={e => setTracks(current => current.map((item,i) => i === idx ? {...item, language:e.target.value} : item))} placeholder={language || 'Language'} className="mt-1 w-full rounded-lg border border-neutral-800 bg-neutral-950 px-3 py-2 text-xs text-neutral-100" />
+                            <input value={track.language || ''} onChange={e => setTracks(current => current.map((item,i) => i === idx ? {...item, language:e.target.value} : item))} placeholder="Language" className="mt-1 w-full rounded-lg border border-neutral-800 bg-neutral-950 px-3 py-2 text-xs text-neutral-100" />
+                          </label>
+                          <label className="text-[11px] text-neutral-400">Track Subgenre
+                            <input value={track.subGenre || ''} onChange={e => setTracks(current => current.map((item,i) => i === idx ? {...item, subGenre:e.target.value} : item))} placeholder="Subgenre" className="mt-1 w-full rounded-lg border border-neutral-800 bg-neutral-950 px-3 py-2 text-xs text-neutral-100" />
+                          </label>
+                          <label className="text-[11px] text-neutral-400">ISRC
+                            <input value={track.isrc || ''} onChange={e => setTracks(current => current.map((item,i) => i === idx ? {...item, isrc:e.target.value} : item))} placeholder="Optional ISRC" className="mt-1 w-full rounded-lg border border-neutral-800 bg-neutral-950 px-3 py-2 text-xs text-neutral-100" />
                           </label>
                           <label className="text-[11px] text-neutral-400">Track Composer(s) — real first name + surname
                             <input value={(track.composers || []).join(', ')} onChange={e => setTracks(current => current.map((item,i) => i === idx ? {...item, composers:e.target.value.split(',').map(x=>x.trim()).filter(Boolean)} : item))} placeholder="First name Surname" className="mt-1 w-full rounded-lg border border-neutral-800 bg-neutral-950 px-3 py-2 text-xs text-neutral-100" />
@@ -2478,28 +1868,13 @@ export const UploadReleaseModal: React.FC<UploadReleaseModalProps> = ({
                           Release Title & Type
                         </span>
                         <h4 className="text-base font-bold text-white font-['Space_Grotesk']">{title}</h4>
-                        <span className="text-xs text-red-400 font-semibold">
-                          {releaseType} · {genre} {subGenre && `(${subGenre})`}
-                        </span>
-                      </div>
-
-                      <div>
-                        <span className="text-[10px] font-mono text-neutral-500 uppercase block">
-                          Artist(s)
-                        </span>
-                        <p className="text-neutral-200 font-medium">
-                          {effectivePrimaryDisplay.join(', ')}
-                          {effectiveFeaturedDisplay.length > 0 &&
-                            ` (feat. ${effectiveFeaturedDisplay.join(', ')})`}
-                        </p>
+                        <span className="text-xs text-red-400 font-semibold">{releaseType} · {tracks.length} track(s)</span>
                       </div>
 
                       <div className="grid grid-cols-2 gap-2 text-neutral-300">
                         <div>
-                          <span className="text-[10px] font-mono text-neutral-500 uppercase block">
-                            Language
-                          </span>
-                          <span>{language}</span>
+                          <span className="text-[10px] font-mono text-neutral-500 uppercase block">Label Name</span>
+                          <span>Mid-Ama Promo</span>
                         </div>
                         <div>
                           <span className="text-[10px] font-mono text-neutral-500 uppercase block">
