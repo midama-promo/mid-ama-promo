@@ -1,5 +1,4 @@
 import React, { useState, useEffect } from 'react';
-import { VideoSubmissions } from '../common/VideoSubmissions';
 import {
   LogOut,
   UploadCloud,
@@ -209,7 +208,6 @@ export const ClientDashboard: React.FC<ClientDashboardProps> = ({
 
   return (
     <div className={`min-h-screen text-neutral-100 pb-20 transition-colors duration-500 ${activePlan === 'starter' ? 'bg-[radial-gradient(ellipse_at_top,_rgba(244,63,94,0.13),_transparent_45%),#08080d]' : 'bg-neutral-950'}`} data-plan-theme={activePlan}>
-      <VideoSubmissions />
       
       {/* Admin Impersonation Notice Bar */}
       {isImpersonating && (
@@ -291,7 +289,7 @@ export const ClientDashboard: React.FC<ClientDashboardProps> = ({
           <div className="rounded-2xl border border-red-500/30 bg-red-950/20 p-4 sm:p-5">
             <p className="text-xs font-bold text-red-300">AUDIO RELEASE SUBMISSIONS</p>
             <p className="mt-1 text-xs leading-relaxed text-neutral-300">
-              Submit your audio release metadata and exactly 1500 × 1500 px cover artwork here.
+              Submit your audio release metadata and square cover artwork (1500×1500 to 3000×3000 px) here.
               MP3 files are not uploaded through this portal; audio masters are delivered separately.
             </p>
             <button type="button" onClick={onOpenUpload} className="mt-3 inline-flex items-center gap-2 rounded-lg bg-red-600 px-4 py-2 text-xs font-bold text-white hover:bg-red-500">

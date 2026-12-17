@@ -15,7 +15,7 @@ https://user.midamapromo.co.za/
 - Added a prominent announcement and portal link to the public website.
 - Removed the temporary service interruption notice and old VEVO promotion banner.
 - Removed the VEVO application UI and disabled VEVO application create/update endpoints. Existing application records are retained for read-only status checks.
-- Left the video-submission panel in place for existing approved VEVO clients and retained the admin video-submission review panel.
+- Completely removed the client and admin video-submission panels, video upload endpoint, submission/status APIs, video-specific email notifications, and video asset access handling. Existing legacy video-submission records remain preserved in stored state but are no longer exposed or processed.
 - Existing catalogue and release records are not deleted or migrated by these changes.
 
 ## Important

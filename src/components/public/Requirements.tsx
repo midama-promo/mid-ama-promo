@@ -19,7 +19,7 @@ export const Requirements: React.FC = () => {
     const img = new Image();
     img.onload = () => {
       const isSquare = img.width === img.height;
-      const validSize = img.width >= 1000 && img.width <= 2500;
+      const validSize = img.width >= 1500 && img.width <= 3000 && img.height >= 1500 && img.height <= 3000;
       setTestArtworkResult({
         width: img.width,
         height: img.height,
@@ -107,7 +107,7 @@ export const Requirements: React.FC = () => {
               </li>
               <li className="flex items-start gap-2">
                 <CheckCircle2 className="w-4 h-4 text-emerald-500 shrink-0 mt-0.5" />
-                <span><strong>Between 3000×3000 and 4000×4000 pixels</strong>.</span>
+                <span><strong>Between 1500×1500 and 3000×3000 pixels</strong>.</span>
               </li>
               <li className="flex items-start gap-2">
                 <CheckCircle2 className="w-4 h-4 text-emerald-500 shrink-0 mt-0.5" />
@@ -167,7 +167,7 @@ export const Requirements: React.FC = () => {
                 </span>
               </h4>
               <p className="text-xs text-neutral-400">
-                Upload your cover artwork file right now to test if it complies with our 1000–2500px square specifications.
+                Upload your cover artwork file right now to test if it complies with our 1500–3000px square specifications.
               </p>
             </div>
           </div>
@@ -214,7 +214,7 @@ export const Requirements: React.FC = () => {
                     <AlertTriangle className="w-4 h-4 text-red-500" />
                   )}
                   <span className={testArtworkResult.validSize ? 'text-emerald-400' : 'text-red-400'}>
-                    {testArtworkResult.validSize ? '1000–2500px OK' : 'Size Invalid'}
+                    {testArtworkResult.validSize ? '1500–3000px OK' : 'Size Invalid'}
                   </span>
                 </div>
 
@@ -236,7 +236,7 @@ export const Requirements: React.FC = () => {
                 </p>
               ) : (
                 <p className="text-red-400 font-medium pt-1">
-                  ✗ Needs adjustment: Please export your artwork as a square JPG or PNG between 3000×3000 and 4000×4000 pixels.
+                  ✗ Needs adjustment: Please export your artwork as a square JPG or PNG between 1500×1500 and 3000×3000 pixels.
                 </p>
               )}
             </div>

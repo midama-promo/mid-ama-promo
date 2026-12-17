@@ -82,7 +82,7 @@ export const CatalogueEntryModal: React.FC<CatalogueEntryModalProps> = ({
       if (!clientId) throw new Error('Select a registered client.');
       if (!title.trim()) throw new Error('Song title is required.');
       if (!primaryArtists.trim()) throw new Error('At least one artist name is required.');
-      if (!artwork && !entry?.artworkUrl) throw new Error('Upload the 1500×1500 cover artwork for this catalogue record.');
+      if (!artwork && !entry?.artworkUrl) throw new Error('Upload square cover artwork between 1500×1500 and 3000×3000 pixels for this catalogue record.');
       if (!catalogueReleaseDate) throw new Error('Original release date is required.');
       const normalizedRoyalty = Number(royaltyAmount);
       if (!Number.isFinite(normalizedRoyalty) || normalizedRoyalty < 0) throw new Error('Enter a valid royalty amount.');
@@ -97,8 +97,8 @@ export const CatalogueEntryModal: React.FC<CatalogueEntryModalProps> = ({
           image.onerror = () => { URL.revokeObjectURL(objectUrl); reject(new Error('Could not read the selected cover artwork.')); };
           image.src = objectUrl;
         });
-        if (imageDimensions.width !== 1500 || imageDimensions.height !== 1500) {
-          throw new Error(`Cover artwork must be exactly 1500×1500 pixels (selected: ${imageDimensions.width}×${imageDimensions.height}px).`);
+        if (imageDimensions.width < 1500 || imageDimensions.width > 3000 || imageDimensions.height < 1500 || imageDimensions.height > 3000 || imageDimensions.width !== imageDimensions.height) {
+          throw new Error(`Cover artwork must be square and between 1500×1500 and 3000×3000 pixels (selected: ${imageDimensions.width}×${imageDimensions.height}px).`);
         }
         setUploading('Uploading artwork...');
         const result = await api.uploadArtwork(artwork, imageDimensions);
@@ -192,7 +192,7 @@ export const CatalogueEntryModal: React.FC<CatalogueEntryModalProps> = ({
           </section>
 
           <section className="grid grid-cols-1 md:grid-cols-1 gap-4">
-            <label className="space-y-2"><span className="label">Cover Artwork (1500 × 1500 px)</span><div className="filebox"><ImageIcon className="w-4 h-4" /><input type="file" accept="image/jpeg,image/png" onChange={e => setArtwork(e.target.files?.[0] || null)} />{artwork?.name || (entry?.artworkFilename ? `Current: ${entry.artworkFilename}` : 'Choose image')}</div><span className="text-[10px] text-neutral-500">Exactly 1500 × 1500 pixels. No audio file upload.</span></label>
+            <label className="space-y-2"><span className="label">Cover Artwork (1500–3000 px square)</span><div className="filebox"><ImageIcon className="w-4 h-4" /><input type="file" accept="image/jpeg,image/png" onChange={e => setArtwork(e.target.files?.[0] || null)} />{artwork?.name || (entry?.artworkFilename ? `Current: ${entry.artworkFilename}` : 'Choose image')}</div><span className="text-[10px] text-neutral-500">Exactly 1500 × 1500 pixels. No audio file upload.</span></label>
           </section>
 
           <section className="grid grid-cols-1 md:grid-cols-2 gap-4">

@@ -124,7 +124,7 @@ export const Footer: React.FC<FooterProps> = ({
               Audio: MP3 masters only.
             </p>
             <p className="text-[11px] text-neutral-400 leading-normal">
-              Artwork: 3000×3000 to 4000×4000 pixels square JPG/PNG.
+              Artwork: 1500×1500 to 3000×3000 pixels square JPG/PNG.
             </p>
             <p className="text-[11px] text-neutral-400 leading-normal">
               Master ownership: Free and Premium plans provide 100% artist ownership.

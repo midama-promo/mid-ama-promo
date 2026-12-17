@@ -846,16 +846,16 @@ export const UploadReleaseModal: React.FC<UploadReleaseModalProps> = ({
     img.onload = async () => {
       const width = img.width;
       const height = img.height;
-      const isSquare = Math.abs(width - height) <= 2;
+      const isSquare = width === height;
 
       if (!isSquare) {
         setArtworkValidationError(`Artwork must have 1:1 square dimensions. Current is ${width}×${height}px.`);
         return;
       }
 
-      if (width !== 1500 || height !== 1500) {
+      if (width < 1500 || width > 3000 || height < 1500 || height > 3000) {
         setArtworkValidationError(
-          `Artwork must be exactly 1500×1500 pixels. Current is ${width}×${height}px.`
+          `Artwork must be square and between 1500×1500 and 3000×3000 pixels. Current is ${width}×${height}px.`
         );
         return;
       }
@@ -1030,7 +1030,7 @@ export const UploadReleaseModal: React.FC<UploadReleaseModalProps> = ({
   // Step 2 Validation
   const validateStep2 = (): boolean => {
     if (!uploadedArtworkUrl) {
-      setArtworkValidationError('Please upload cover artwork that is exactly 1500×1500 pixels (JPG/PNG).');
+      setArtworkValidationError('Please upload square cover artwork between 1500×1500 and 3000×3000 pixels (JPG/PNG).');
       return false;
     }
     if (artworkValidationError) return false;
@@ -1270,7 +1270,7 @@ export const UploadReleaseModal: React.FC<UploadReleaseModalProps> = ({
               <span>{editingRelease ? 'Edit & Resubmit Release' : 'Submit New Music Release'}</span>
             </h2>
             <p className="text-xs text-neutral-400">
-              Submit your audio release metadata and 1500×1500 cover artwork for review. No MP3 upload is required.
+              Submit your audio release metadata and square cover artwork (1500×1500 to 3000×3000 pixels) for review. No MP3 upload is required.
             </p>
           </div>
           <button
@@ -1971,7 +1971,7 @@ export const UploadReleaseModal: React.FC<UploadReleaseModalProps> = ({
                       Cover Artwork Upload (Square JPG/JPEG or PNG)
                     </h3>
                     <p className="text-xs text-neutral-400">
-                      Must be exactly 1500×1500 pixels.
+                      Must be square, with each dimension between 1500×1500 and 3000×3000 pixels.
                     </p>
                   </div>
 
@@ -2456,7 +2456,7 @@ export const UploadReleaseModal: React.FC<UploadReleaseModalProps> = ({
                         className="mt-0.5 rounded border-neutral-800 text-red-600 cursor-pointer"
                       />
                       <label htmlFor="confirmAccuracy" className="text-xs text-neutral-200 cursor-pointer">
-                        <strong>I hereby certify and confirm:</strong> I have finalized the audio masters for delivery separately, cover artwork is exactly 1500×1500 original art, artist links are accurate, and I own
+                        <strong>I hereby certify and confirm:</strong> I have finalized the audio masters for delivery separately, cover artwork is square original art between 1500×1500 and 3000×3000 pixels, artist links are accurate, and I own
                         or control 100% of the distribution and master rights.
                       </label>
                     </div>
