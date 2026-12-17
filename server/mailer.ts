@@ -121,7 +121,7 @@ function artistProfileLines(release: Release): string {
 
 export async function sendAdminReleaseEmail(release: Release, baseUrl: string, isResubmission = false): Promise<NotificationLog> {
   const tracklistSummary = release.tracks.map((t, idx) =>
-    `  ${idx + 1}. ${t.title} (${t.version || 'Original Mix'}) - ${t.filename}\n     Audio: ${baseUrl}${t.fileUrl}`
+    `  ${idx + 1}. ${t.title} (${t.version || 'Original Mix'})${t.fileUrl ? ` - ${t.filename || 'Audio master'}\n     Audio: ${baseUrl}${t.fileUrl}` : '\n     Audio master: to be delivered separately; no MP3 was uploaded through the portal.'}`
   ).join('\n');
 
   const fullEmailBody = `

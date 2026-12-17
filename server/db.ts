@@ -211,8 +211,9 @@ export interface CatalogueEntry {
   notes?: string;
   addedAt: string;
   addedBy: string;
-  distributionStatus: 'Not Queued' | 'Ready for SoundBlast' | 'Submitted to SoundBlast' | 'Distributed' | 'Rejected';
+  distributionStatus: 'Delivered' | 'Processing' | 'Rejected';
   distributionNote?: string;
+  preSaveUrl?: string;
   updatedAt: string;
 }
 
@@ -571,6 +572,14 @@ class Database {
       if (!Array.isArray(entry.primaryArtists)) entry.primaryArtists = [];
       if (!Array.isArray(entry.featuredArtists)) entry.featuredArtists = [];
       if (!Array.isArray(entry.tracks)) entry.tracks = [];
+      if (!['Delivered', 'Processing', 'Rejected'].includes(entry.distributionStatus as string)) {
+        entry.distributionStatus = entry.distributionStatus === 'Rejected'
+          ? 'Rejected'
+          : String(entry.distributionStatus) === 'Distributed'
+            ? 'Delivered'
+            : 'Processing';
+      }
+      if (typeof entry.preSaveUrl !== 'string') entry.preSaveUrl = '';
     }
 
     return {

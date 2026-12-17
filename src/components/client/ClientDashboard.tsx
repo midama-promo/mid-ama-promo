@@ -2,6 +2,7 @@ import React, { useState, useEffect } from 'react';
 import { VideoSubmissions } from '../common/VideoSubmissions';
 import {
   LogOut,
+  UploadCloud,
   Search,
   Filter,
   Disc,
@@ -33,6 +34,8 @@ import { RoyaltyWithdrawalModal } from './RoyaltyWithdrawalModal';
 import { PlanManagement } from './PlanManagement';
 
 interface ClientDashboardProps {
+  onOpenUpload: () => void;
+  newlyCreatedRelease?: Release | null;
   onSelectRelease: (release: Release) => void;
   onOpenSharePage: (refNumber: string) => void;
   onOpenNotifications: () => void;
@@ -40,6 +43,8 @@ interface ClientDashboardProps {
 }
 
 export const ClientDashboard: React.FC<ClientDashboardProps> = ({
+  onOpenUpload,
+  newlyCreatedRelease,
   onSelectRelease,
   onOpenSharePage,
   onOpenNotifications,
@@ -149,6 +154,15 @@ export const ClientDashboard: React.FC<ClientDashboardProps> = ({
     return () => window.removeEventListener('midama:release-status-updated', handleStatusUpdated);
   }, []);
 
+  useEffect(() => {
+    if (!newlyCreatedRelease) return;
+    setReleases((current) => [
+      newlyCreatedRelease,
+      ...current.filter((release) => release.id !== newlyCreatedRelease.id && release.refNumber !== newlyCreatedRelease.refNumber),
+    ]);
+    void fetchReleases(false);
+  }, [newlyCreatedRelease]);
+
   const handleCopyLink = (refNumber: string, e: React.MouseEvent) => {
     e.stopPropagation();
     const url = `${window.location.origin}?ref=${refNumber}`;
@@ -248,6 +262,19 @@ export const ClientDashboard: React.FC<ClientDashboardProps> = ({
               <Bell className="w-5 h-5" />
             </button>
 
+            {!isAccountRestricted && (
+              <button
+                type="button"
+                onClick={onOpenUpload}
+                className="inline-flex items-center gap-2 rounded-xl bg-red-600 px-3.5 py-2 text-xs font-bold text-white shadow-md shadow-red-950 transition-colors hover:bg-red-500"
+                title="Submit a new audio release"
+              >
+                <UploadCloud className="h-4 w-4" />
+                <span className="hidden sm:inline">Submit Audio Release</span>
+                <span className="sm:hidden">Submit</span>
+              </button>
+            )}
+
             <button
               onClick={logout}
               className="p-2 text-neutral-400 hover:text-red-400 hover:bg-neutral-900 rounded-xl transition-colors cursor-pointer"
@@ -259,21 +286,20 @@ export const ClientDashboard: React.FC<ClientDashboardProps> = ({
         </div>
       </header>
 
-      {/* New distributor portal notice visible to every client */}
-      <section className="mx-auto max-w-7xl px-4 sm:px-6 lg:px-8 pt-5" aria-label="New distributor portal notice">
-        <div className="relative overflow-hidden rounded-2xl border border-red-500/40 bg-gradient-to-r from-red-950/70 via-neutral-900 to-neutral-950 p-5 sm:p-6 shadow-xl shadow-red-950/20">
-          <div className="flex flex-col gap-4 sm:flex-row sm:items-center sm:justify-between">
-            <div className="max-w-3xl">
-              <p className="text-[10px] font-black uppercase tracking-[.24em] text-red-300">Important distribution update</p>
-              <h2 className="mt-1 text-lg sm:text-xl font-extrabold text-white">Please use our new Artist Distribution Portal for all new releases.</h2>
-              <p className="mt-2 text-xs sm:text-sm leading-relaxed text-neutral-300">New music distribution must now be handled through our new website. Your existing catalogue will remain with Mid-Ama Promo exactly as it is. Your previously released music will not be removed, deleted, or affected by this change.</p>
-            </div>
-            <a href="https://user.midamapromo.co.za/" target="_blank" rel="noreferrer" className="inline-flex shrink-0 items-center justify-center gap-2 rounded-xl bg-red-600 px-5 py-3 text-xs sm:text-sm font-extrabold text-white transition-colors hover:bg-red-500 focus:outline-none focus:ring-2 focus:ring-red-300">
-              Open New Website <span aria-hidden="true">→</span>
-            </a>
+      {!isAccountRestricted && (
+        <section className="mx-auto max-w-7xl px-4 sm:px-6 lg:px-8 pt-5" aria-label="Audio release submission information">
+          <div className="rounded-2xl border border-red-500/30 bg-red-950/20 p-4 sm:p-5">
+            <p className="text-xs font-bold text-red-300">AUDIO RELEASE SUBMISSIONS</p>
+            <p className="mt-1 text-xs leading-relaxed text-neutral-300">
+              Submit your audio release metadata and exactly 1500 × 1500 px cover artwork here.
+              MP3 files are not uploaded through this portal; audio masters are delivered separately.
+            </p>
+            <button type="button" onClick={onOpenUpload} className="mt-3 inline-flex items-center gap-2 rounded-lg bg-red-600 px-4 py-2 text-xs font-bold text-white hover:bg-red-500">
+              <UploadCloud className="h-4 w-4" /> Submit Audio Release
+            </button>
           </div>
-        </div>
-      </section>
+        </section>
+      )}
 
       {isPaidDashboard && !isAccountRestricted && (
         <div className={`mx-auto max-w-7xl px-4 sm:px-6 lg:px-8 pt-5`}>
@@ -484,8 +510,33 @@ export const ClientDashboard: React.FC<ClientDashboardProps> = ({
                       <p className="text-[10px] text-neutral-500 mt-1">Released: {entry.catalogueReleaseDate ? new Date(`${entry.catalogueReleaseDate}T00:00:00`).toLocaleDateString() : '—'}</p>
                     </div>
                   </div>
-                  <div className="mt-3 pt-3 border-t border-neutral-800 flex items-center justify-between gap-2">
-                    <span className="text-[10px] text-neutral-500">Royalty earnings</span><strong className="text-sm text-emerald-400">R{Number(entry.royaltyAmount || 0).toFixed(2)}</strong>
+                  <div className="mt-3 space-y-2 border-t border-neutral-800 pt-3">
+                    <div className="flex items-center justify-between gap-2">
+                      <span className="text-[10px] text-neutral-500">Distribution status</span>
+                      <span className={`rounded-full border px-2 py-1 text-[10px] font-bold ${
+                        entry.distributionStatus === 'Delivered' ? 'border-emerald-800 bg-emerald-950/40 text-emerald-300' :
+                        entry.distributionStatus === 'Rejected' ? 'border-red-800 bg-red-950/40 text-red-300' :
+                        'border-amber-800 bg-amber-950/40 text-amber-300'
+                      }`}>{entry.distributionStatus || 'Processing'}</span>
+                    </div>
+                    <div className="grid grid-cols-2 gap-x-3 gap-y-1 text-[10px] text-neutral-500">
+                      <span>Type: {entry.releaseType || '—'}</span>
+                      <span>Genre: {[entry.genre, entry.subGenre].filter(Boolean).join(' / ') || '—'}</span>
+                      <span>Language: {entry.language || '—'}</span>
+                      <span>ISRC: {entry.isrc || '—'}</span>
+                      <span>UPC: {entry.upc || '—'}</span>
+                      <span className="col-span-2">Featured artists: {(entry.featuredArtists || []).join(', ') || '—'}</span>
+                      <span className="col-span-2">Composers: {(entry.composers || []).join(', ') || '—'}</span>
+                      <span className="col-span-2">Producers: {(entry.producers || []).join(', ') || '—'}</span>
+                      <span className="col-span-2">C-Line: {entry.cLine || '—'}</span>
+                      <span className="col-span-2">P-Line: {entry.pLine || '—'}</span>
+                    </div>
+                    {entry.preSaveUrl && (
+                      <a href={entry.preSaveUrl} target="_blank" rel="noreferrer" className="inline-flex items-center gap-1.5 rounded-lg border border-red-900/60 bg-red-950/30 px-3 py-2 text-[11px] font-semibold text-red-300 hover:bg-red-950/60">
+                        <ExternalLink className="h-3 w-3" /> Open Pre-save / Smartlink
+                      </a>
+                    )}
+                    {entry.distributionNote && <p className="text-[10px] text-neutral-400">{entry.distributionNote}</p>}
                   </div>
                 </div>
               ))}

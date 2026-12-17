@@ -561,9 +561,9 @@ apiRouter.post('/upload/artwork', authMiddleware, activeClientOnly, uploadArtwor
     try { fs.unlinkSync(req.file.path); } catch (_) {}
     return res.status(400).json({ error: `Artwork must be exactly square (received ${parsedWidth}×${parsedHeight}px).` });
   }
-  if (parsedWidth < 3000 || parsedWidth > 4000) {
+  if (parsedWidth !== 1500 || parsedHeight !== 1500) {
     try { fs.unlinkSync(req.file.path); } catch (_) {}
-    return res.status(400).json({ error: `Artwork dimensions must be between 3000×3000 and 4000×4000 pixels (received ${parsedWidth}×${parsedHeight}px).` });
+    return res.status(400).json({ error: `Artwork must be exactly 1500×1500 pixels (received ${parsedWidth}×${parsedHeight}px).` });
   }
 
   let storedFilename = req.file.filename;
@@ -1123,9 +1123,262 @@ apiRouter.get('/releases/:id', authMiddleware, (req: AuthenticatedRequest, res: 
   res.json({ release });
 });
 
-// Legacy release submission is retired; new distribution is handled on the new artist portal.
-apiRouter.post('/releases', authMiddleware, activeClientOnly, (_req: AuthenticatedRequest, res: Response) => {
-  return res.status(410).json({ error: 'Release submissions have moved to https://user.midamapromo.co.za/.' });
+apiRouter.post('/releases', authMiddleware, activeClientOnly, async (req: AuthenticatedRequest, res: Response) => {
+  const user = req.user!;
+  if (user.role === 'client') {
+    const usage = planUsage(user);
+    if (usage.limits.releasesPerMonth !== null && usage.usage.releasesThisMonth >= usage.limits.releasesPerMonth) {
+      return res.status(403).json({ error: `You have reached your ${usage.planName} plan limit of ${usage.limits.releasesPerMonth} releases this month. Upgrade your plan to submit more releases.`, code: 'PLAN_RELEASE_LIMIT', plan: usage });
+    }
+  }
+  const {
+    title,
+    releaseType,
+    primaryArtists,
+    featuredArtists,
+    primaryArtistProfiles,
+    featuredArtistProfiles,
+    artistProfiles,
+    genre,
+    subGenre,
+    language,
+    composers,
+    producers,
+    targetReleaseDate,
+    previouslyReleased,
+    previousReleaseDetails,
+    cLine,
+    pLine,
+    artworkUrl,
+    artworkFilename,
+    storedArtworkFilename,
+    artworkDimensions,
+    tracks,
+    clientNotes,
+  } = req.body;
+
+  // Strict Validation
+  if (!title || !title.trim()) {
+    return res.status(400).json({ error: 'Release title is required.' });
+  }
+  if (!releaseType || !['Single', 'EP', 'Album'].includes(releaseType)) {
+    return res.status(400).json({ error: 'Release type must be Single, EP, or Album.' });
+  }
+
+  // Determine effective primary artists
+  const effectivePrimaryArtists: string[] = (
+    Array.isArray(primaryArtists) && primaryArtists.length > 0
+      ? primaryArtists
+      : Array.isArray(primaryArtistProfiles) && primaryArtistProfiles.length > 0
+      ? primaryArtistProfiles.map((p: any) => p.name)
+      : []
+  ).map((a: string) => (typeof a === 'string' ? a.trim() : '')).filter(Boolean);
+
+  if (effectivePrimaryArtists.length === 0) {
+    return res.status(400).json({ error: 'At least one primary artist is required.' });
+  }
+
+  if (!genre) {
+    return res.status(400).json({ error: 'Genre is required.' });
+  }
+  if (!targetReleaseDate) {
+    return res.status(400).json({ error: 'Target release date is required.' });
+  }
+
+  // Strict 14-day release rule: Must be AT LEAST 14 DAYS in the future from today
+  const now = new Date();
+  const subYear = now.getFullYear();
+  const subMonth = now.getMonth();
+  const subDate = now.getDate();
+  const minAllowedDate = new Date(subYear, subMonth, subDate + 14);
+
+  const dateParts = String(targetReleaseDate).split('-').map(Number);
+  const targetDateObj = dateParts.length === 3
+    ? new Date(dateParts[0], dateParts[1] - 1, dateParts[2])
+    : new Date(targetReleaseDate);
+
+  if (isNaN(targetDateObj.getTime()) || targetDateObj < minAllowedDate) {
+    return res.status(400).json({ error: 'Release date must be at least 14 days from today.' });
+  }
+
+  // Profile URL validation helper
+  const isValidHttpUrl = (str?: string) => {
+    if (!str || !str.trim()) return true;
+    try {
+      const u = new URL(str.trim());
+      return u.protocol === 'http:' || u.protocol === 'https:';
+    } catch {
+      return false;
+    }
+  };
+
+  const allArtistProfiles = [
+    ...(Array.isArray(primaryArtistProfiles) ? primaryArtistProfiles : []),
+    ...(Array.isArray(featuredArtistProfiles) ? featuredArtistProfiles : []),
+    ...(Array.isArray(artistProfiles) ? artistProfiles : []),
+  ];
+  if (user.role === 'client') {
+    const usage = planUsage(user);
+    if (usage.limits.artists !== null) {
+      const existingArtists = new Set([...(user.artistName || user.name ? [user.artistName || user.name] : []), ...db.getReleases().filter(r => r.userId === user.id).flatMap(releaseArtistNames)].map(n => n.toLocaleLowerCase()));
+      const incomingArtists = [
+        ...effectivePrimaryArtists,
+        ...(Array.isArray(featuredArtists) ? featuredArtists : []),
+        ...allArtistProfiles.map((p: any) => p?.name),
+        ...(Array.isArray(tracks) ? tracks.flatMap((t: any) => [t?.primaryArtist, ...(Array.isArray(t?.featuredArtists) ? t.featuredArtists : []), ...(Array.isArray(t?.artistProfiles) ? t.artistProfiles.map((p: any) => p?.name) : [])]) : []),
+      ].map((n: any) => String(n || '').trim()).filter(Boolean);
+      const combined = new Set([...existingArtists, ...incomingArtists.map(n => n.toLocaleLowerCase())]);
+      if (combined.size > usage.limits.artists) {
+        return res.status(403).json({ error: `Your ${usage.planName} plan allows up to ${usage.limits.artists} unique artist profiles. This release would bring your account to ${combined.size}. Upgrade your plan or remove artists you do not need.`, code: 'PLAN_ARTIST_LIMIT', plan: usage });
+      }
+    }
+  }
+  for (const prof of allArtistProfiles) {
+    if (!prof?.name?.trim()) return res.status(400).json({ error: 'Every artist must have a name.' });
+    if (prof.spotifyProfileUrl && !isValidHttpUrl(prof.spotifyProfileUrl)) {
+      return res.status(400).json({ error: `Spotify Artist Profile for "${prof.name}" must be a valid URL when provided.` });
+    }
+    if (prof.appleMusicProfileUrl && !isValidHttpUrl(prof.appleMusicProfileUrl)) {
+      return res.status(400).json({ error: `Apple Music Artist Profile for "${prof.name}" must be a valid URL when provided.` });
+    }
+  }
+
+  if (!artworkUrl) {
+    return res.status(400).json({ error: 'Cover artwork is required.' });
+  }
+  if (Number(artworkDimensions?.width) !== 1500 || Number(artworkDimensions?.height) !== 1500) {
+    return res.status(400).json({ error: 'Cover artwork must be exactly 1500×1500 pixels.' });
+  }
+  if (!tracks || !Array.isArray(tracks) || tracks.length === 0) {
+    return res.status(400).json({ error: 'At least one track metadata entry is required.' });
+  }
+
+  // Validate track metadata only. Audio masters are delivered separately and are not uploaded here.
+  for (let i = 0; i < tracks.length; i++) {
+    const t = tracks[i];
+    if (!t.title || !t.title.trim()) {
+      return res.status(400).json({ error: 'Every audio track must have a track title.' });
+    }
+    if ((releaseType === 'EP' || releaseType === 'Album')) {
+      if (!t.primaryArtist?.trim()) return res.status(400).json({ error: `Track #${i + 1} requires a Primary Artist.` });
+      if (t.primaryArtistSpotifyUrl && !isValidHttpUrl(t.primaryArtistSpotifyUrl)) return res.status(400).json({ error: `Track #${i + 1} Spotify artist profile link must be a valid URL when provided.` });
+      if (t.primaryArtistAppleMusicUrl && !isValidHttpUrl(t.primaryArtistAppleMusicUrl)) return res.status(400).json({ error: `Track #${i + 1} Apple Music artist profile link must be a valid URL when provided.` });
+    }
+    if (Array.isArray(t.artistProfiles)) {
+      for (const ap of t.artistProfiles) {
+        if (!ap?.name?.trim()) return res.status(400).json({ error: `Track #${i + 1} contains an artist without a name.` });
+        if (ap.spotifyProfileUrl && !isValidHttpUrl(ap.spotifyProfileUrl)) return res.status(400).json({ error: `Track #${i + 1} artist "${ap.name}" Spotify profile link must be a valid URL when provided.` });
+        if (ap.appleMusicProfileUrl && !isValidHttpUrl(ap.appleMusicProfileUrl)) return res.status(400).json({ error: `Track #${i + 1} artist "${ap.name}" Apple Music profile link must be a valid URL when provided.` });
+      }
+    }
+
+    // For EP/Episode and Album releases, require artist information for every song
+    if (releaseType === 'EP' || releaseType === 'Album') {
+      const hasSongArtist = !!t.primaryArtist?.trim();
+      if (!hasSongArtist) {
+        return res.status(400).json({
+          error: `Track #${i + 1} (${t.title || 'Untitled'}) requires a Primary Artist for ${releaseType === 'EP' ? 'Episode/EP' : 'Album'} releases.`
+        });
+      }
+    }
+  }
+
+  const refNumber = generateRefNumber();
+  const nowIso = new Date().toISOString();
+
+  const newRelease: Release = {
+    id: `rel_${Date.now()}_${Math.random().toString(36).substring(2, 6)}`,
+    userId: user.id,
+    userEmail: user.email,
+    artistLabelName: user.name,
+    refNumber,
+    title: title.trim(),
+    releaseType,
+    primaryArtists: effectivePrimaryArtists,
+    featuredArtists: Array.isArray(featuredArtists)
+      ? featuredArtists.map((a: string) => a.trim()).filter(Boolean)
+      : Array.isArray(featuredArtistProfiles)
+      ? featuredArtistProfiles.map((p: any) => p.name).filter(Boolean)
+      : [],
+    primaryArtistProfiles: Array.isArray(primaryArtistProfiles) ? primaryArtistProfiles : undefined,
+    featuredArtistProfiles: Array.isArray(featuredArtistProfiles) ? featuredArtistProfiles : undefined,
+    artistProfiles: Array.isArray(artistProfiles) ? artistProfiles : undefined,
+    genre,
+    subGenre: subGenre || undefined,
+    language: language || 'Zulu / English',
+    composers: Array.isArray(composers) ? composers.map((c: string) => c.trim()).filter(Boolean) : [],
+    producers: Array.isArray(producers) ? producers.map((p: string) => p.trim()).filter(Boolean) : [],
+    targetReleaseDate,
+    previouslyReleased: !!previouslyReleased,
+    previousReleaseDetails: previousReleaseDetails || undefined,
+    cLine: `${new Date().getFullYear()} Mid-Ama Promo`,
+    pLine: `${new Date().getFullYear()} Mid-Ama Promo`,
+    artworkUrl,
+    artworkFilename: artworkFilename || 'cover.jpg',
+    storedArtworkFilename,
+    artworkDimensions: artworkDimensions || { width: 1500, height: 1500 },
+    tracks: tracks.map((t: any, index: number) => ({
+      id: `trk_${Date.now()}_${index + 1}`,
+      trackNumber: t.trackNumber || index + 1,
+      title: t.title.trim(),
+      version: t.version || 'Original Mix',
+      filename: '',
+      storedFilename: undefined,
+      fileUrl: '',
+      fileSize: 0,
+      duration: t.duration || 0,
+      isrc: t.isrc || '',
+      explicit: !!t.explicit,
+      primaryArtist: t.primaryArtist?.trim() || (releaseType === 'Single' ? (effectivePrimaryArtists[0] || user.name) : ''),
+      primaryArtistSpotifyUrl: t.primaryArtistSpotifyUrl?.trim() || undefined,
+      primaryArtistAppleMusicUrl: t.primaryArtistAppleMusicUrl?.trim() || undefined,
+      featuredArtists: Array.isArray(t.featuredArtists) ? t.featuredArtists.filter(Boolean) : [],
+      artistProfiles: Array.isArray(t.artistProfiles) ? t.artistProfiles : undefined,
+    })),
+    clientNotes: clientNotes || '',
+    status: 'Pending Review',
+    allowPublicShare: true,
+    submittedAt: nowIso,
+    updatedAt: nowIso,
+    statusHistory: [
+      {
+        status: 'Pending Review',
+        note: 'Release submitted by client. Waiting for Administrator review.',
+        timestamp: nowIso,
+        updatedBy: user.name,
+      }
+    ]
+  };
+
+  const saved = db.createRelease(newRelease);
+
+  // Send complete submission details to midnightamapiano@yahoo.com
+  const baseUrl = `${req.protocol}://${req.get('host')}`;
+  try {
+    await sendAdminReleaseEmail(saved, baseUrl);
+  } catch (err) {
+    console.error('Error sending admin notification email:', err);
+    // Do not fail submission if mail delivery throws
+  }
+
+  // Also record client confirmation notification
+  await sendNotification({
+    recipientEmail: user.email,
+    recipientName: user.name,
+    subject: `Submission Received: ${saved.title} [${saved.refNumber}] - Mid-Ama Promo™`,
+    template: 'submission_received',
+    metadata: {
+      refNumber: saved.refNumber,
+      title: saved.title,
+      trackCount: saved.tracks.length,
+      targetDate: saved.targetReleaseDate,
+    }
+  });
+
+  res.status(201).json({
+    message: 'Release submitted successfully! Reference number: ' + saved.refNumber,
+    release: saved,
+  });
 });
 
 // Admin workflow milestones that are distinct from approval and final distribution completion.
@@ -2328,12 +2581,25 @@ function buildCatalogueEntryPayload(body: any, client: User, adminId: string, ex
     notes: body.notes !== undefined ? String(body.notes || '').trim() : (existing?.notes || legacyRelease?.clientNotes),
     addedAt: existing?.addedAt || now,
     addedBy: existing?.addedBy || adminId,
-    distributionStatus: ['Not Queued', 'Ready for SoundBlast', 'Submitted to SoundBlast', 'Distributed', 'Rejected'].includes(body.distributionStatus)
-      ? body.distributionStatus : (existing?.distributionStatus || 'Not Queued'),
+    distributionStatus: ['Delivered', 'Processing', 'Rejected'].includes(body.distributionStatus)
+      ? body.distributionStatus : (existing?.distributionStatus || 'Processing'),
+    preSaveUrl: body.preSaveUrl !== undefined ? String(body.preSaveUrl || '').trim() || undefined : existing?.preSaveUrl,
     distributionNote: body.distributionNote !== undefined ? String(body.distributionNote || '').trim() || undefined : existing?.distributionNote,
     updatedAt: now,
   };
 
+  if (body.artworkDimensions && (Number(body.artworkDimensions.width) !== 1500 || Number(body.artworkDimensions.height) !== 1500)) {
+    throw new Error('Catalogue cover artwork must be exactly 1500×1500 pixels.');
+  }
+  if (body.preSaveUrl) {
+    try {
+      const preSave = new URL(String(body.preSaveUrl).trim());
+      if (!['http:', 'https:'].includes(preSave.protocol)) throw new Error();
+    } catch {
+      throw new Error('Enter a valid HTTP or HTTPS pre-save URL.');
+    }
+  }
+  if (!entry.artworkUrl) throw new Error('A 1500×1500 cover artwork image is required for the catalogue record.');
   if (!entry.title) throw new Error('Song/release title is required.');
   if (!entry.primaryArtists.length) throw new Error('At least one primary artist is required.');
   if (!entry.catalogueReleaseDate) throw new Error('Original release date is required.');
@@ -2422,7 +2688,7 @@ apiRouter.post('/admin/catalogue/add-existing-release', authMiddleware, adminOnl
     notes: release.clientNotes,
     addedAt: now,
     addedBy: req.user!.id,
-    distributionStatus: 'Ready for SoundBlast',
+    distributionStatus: 'Processing',
     updatedAt: now,
   };
   db.addCatalogueEntry(entry);

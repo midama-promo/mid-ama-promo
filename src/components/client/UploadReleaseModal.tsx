@@ -6,7 +6,6 @@ import {
   Trash2,
   CheckCircle2,
   AlertTriangle,
-  Music,
   ArrowRight,
   ArrowLeft,
   Disc,
@@ -28,7 +27,6 @@ import {
 } from 'lucide-react';
 import { api } from '../../services/api';
 import { Release, ReleaseType, ArtistCredit, TrackItem } from '../../types';
-import { AudioPlayer } from '../common/AudioPlayer';
 import { useAuth } from '../../context/AuthContext';
 
 interface UploadReleaseModalProps {
@@ -819,12 +817,17 @@ export const UploadReleaseModal: React.FC<UploadReleaseModalProps> = ({
     setArtworkValidationError(null);
 
     // Validate that the selected file is actually an image
+    setUploadedArtworkUrl(null);
+    setUploadedArtworkFilename(null);
+    setStoredArtworkFilename(null);
+    setArtworkDimensions(null);
+
     if (!file.type.startsWith('image/')) {
       setArtworkValidationError('Selected file is not an image. Please provide a valid JPG or PNG image.');
       return;
     }
 
-    const validFormats = ['image/jpeg', 'image/png', 'image/jpg', 'image/webp'];
+    const validFormats = ['image/jpeg', 'image/png', 'image/jpg'];
     if (!validFormats.includes(file.type.toLowerCase())) {
       setArtworkValidationError('Artwork must be in JPG/JPEG or PNG format.');
       return;
@@ -850,9 +853,9 @@ export const UploadReleaseModal: React.FC<UploadReleaseModalProps> = ({
         return;
       }
 
-      if (width < 3000 || width > 4000) {
+      if (width !== 1500 || height !== 1500) {
         setArtworkValidationError(
-          `Artwork dimensions must be between 3000×3000 and 4000×4000 pixels. Current is ${width}×${height}px.`
+          `Artwork must be exactly 1500×1500 pixels. Current is ${width}×${height}px.`
         );
         return;
       }
@@ -942,62 +945,6 @@ export const UploadReleaseModal: React.FC<UploadReleaseModalProps> = ({
     setTracks(reordered);
   };
 
-  // Handle Track Audio Master Upload (MP3 only)
-  const handleTrackFileChange = async (index: number, e: React.ChangeEvent<HTMLInputElement>) => {
-    const file = e.target.files?.[0];
-    if (!file) return;
-
-    // Strict validation: only MP3 audio masters
-    const lowerName = file.name.toLowerCase();
-    const isMp3 = lowerName.endsWith('.mp3') || file.type === 'audio/mpeg' || file.type === 'audio/mp3' || file.type === 'audio/x-mp3';
-    if (!isMp3) {
-      const copy = [...tracks];
-      copy[index].uploadError =
-        'Invalid audio format. Only MP3 master audio files are accepted.';
-      copy[index].uploadedSuccess = false;
-      setTracks(copy);
-      return;
-    }
-
-    try {
-      const copy = [...tracks];
-      copy[index].file = file;
-      copy[index].filename = file.name;
-      copy[index].fileSize = file.size;
-      copy[index].uploading = true;
-      copy[index].uploadError = undefined;
-      copy[index].uploadedSuccess = false;
-      setTracks(copy);
-
-      const res = await api.uploadAudio(file);
-      const updated = [...tracks];
-      updated[index].fileUrl = res.fileUrl;
-      updated[index].storedFilename = res.storedFilename;
-      updated[index].uploading = false;
-      updated[index].uploadedSuccess = true;
-      updated[index].uploadError = undefined;
-      setTracks(updated);
-    } catch (err: any) {
-      const updated = [...tracks];
-      updated[index].uploading = false;
-      updated[index].uploadedSuccess = false;
-      updated[index].uploadError = err.message || 'Failed to upload audio master to server.';
-      setTracks(updated);
-    }
-  };
-
-  const handleRemoveTrackFile = (index: number) => {
-    const copy = [...tracks];
-    copy[index].file = null;
-    copy[index].fileUrl = undefined;
-    copy[index].filename = undefined;
-    copy[index].storedFilename = undefined;
-    copy[index].uploadError = undefined;
-    copy[index].uploadedSuccess = false;
-    setTracks(copy);
-  };
-
-  // Step 1 Validation
   const validateStep1 = (): boolean => {
     if (!title.trim()) {
       setSubmitError('Please enter the release title.');
@@ -1083,7 +1030,7 @@ export const UploadReleaseModal: React.FC<UploadReleaseModalProps> = ({
   // Step 2 Validation
   const validateStep2 = (): boolean => {
     if (!uploadedArtworkUrl) {
-      setArtworkValidationError('Please upload a 3000×3000 to 4000×4000 square cover artwork image (JPG/PNG).');
+      setArtworkValidationError('Please upload cover artwork that is exactly 1500×1500 pixels (JPG/PNG).');
       return false;
     }
     if (artworkValidationError) return false;
@@ -1106,16 +1053,7 @@ export const UploadReleaseModal: React.FC<UploadReleaseModalProps> = ({
         setSubmitError(`Please provide a track title for Track #${i + 1}.`);
         return false;
       }
-      if (!t.fileUrl) {
-        setSubmitError(`Please upload the MP3 audio master for Track #${i + 1} (${t.title || 'Untitled'}).`);
-        return false;
-      }
-      if (t.uploadError) {
-        setSubmitError(`Track #${i + 1} has an upload error. Please resolve it before proceeding.`);
-        return false;
-      }
-
-      // For EP/Album releases, require at least one primary artist for every song.
+            // For EP/Album releases, require at least one primary artist for every song.
       const songPrimaryArtists = getTrackPrimaryArtists(t);
       if (isEpOrAlbum) {
         const namedPrimaryArtists = songPrimaryArtists.filter((a) => (a?.name || '').trim());
@@ -1251,10 +1189,10 @@ export const UploadReleaseModal: React.FC<UploadReleaseModalProps> = ({
           trackNumber: idx + 1,
           title: (t?.title || '').trim(),
           version: t.version || 'Original Mix',
-          filename: t.filename || `track_${idx + 1}.mp3`,
-          storedFilename: t.storedFilename,
-          fileUrl: t.fileUrl!,
-          fileSize: t.fileSize || 0,
+          filename: '',
+          storedFilename: undefined,
+          fileUrl: '',
+          fileSize: 0,
           isrc: t.isrc?.trim() || '',
           explicit: !!t.explicit,
           primaryArtist: trackPrimary,
@@ -1286,7 +1224,7 @@ export const UploadReleaseModal: React.FC<UploadReleaseModalProps> = ({
         artworkUrl: uploadedArtworkUrl!,
         artworkFilename: uploadedArtworkFilename || 'cover.jpg',
         storedArtworkFilename: storedArtworkFilename || undefined,
-        artworkDimensions: artworkDimensions || { width: 1400, height: 1400 },
+        artworkDimensions: artworkDimensions || { width: 1500, height: 1500 },
         tracks: finalTracks as any,
         clientNotes: clientNotes.trim(),
         allowPublicShare: true,
@@ -1332,7 +1270,7 @@ export const UploadReleaseModal: React.FC<UploadReleaseModalProps> = ({
               <span>{editingRelease ? 'Edit & Resubmit Release' : 'Submit New Music Release'}</span>
             </h2>
             <p className="text-xs text-neutral-400">
-              Submit your music master tracks, square cover artwork, and release metadata for review.
+              Submit your audio release metadata and 1500×1500 cover artwork for review. No MP3 upload is required.
             </p>
           </div>
           <button
@@ -1384,7 +1322,7 @@ export const UploadReleaseModal: React.FC<UploadReleaseModalProps> = ({
             {[
               { num: 1, label: 'Metadata & Credits' },
               { num: 2, label: 'Cover Artwork' },
-              { num: 3, label: 'Audio Masters (MP3)' },
+              { num: 3, label: 'Track Metadata' },
               { num: 4, label: 'Final Review & Submit' },
             ].map((s) => (
               <div
@@ -1468,8 +1406,8 @@ export const UploadReleaseModal: React.FC<UploadReleaseModalProps> = ({
                   <span className="font-semibold text-amber-400">Pending Review</span>
                 </div>
                 <div className="flex justify-between items-center text-neutral-400">
-                  <span>Master Audio Tracks:</span>
-                  <span className="text-neutral-200">{submittedRelease.tracks.length} lossless track(s)</span>
+                  <span>Track Metadata:</span>
+                  <span className="text-neutral-200">{submittedRelease.tracks.length} track(s) recorded</span>
                 </div>
                 <div className="flex justify-between items-center text-neutral-400">
                   <span>Target Release Date:</span>
@@ -2033,7 +1971,7 @@ export const UploadReleaseModal: React.FC<UploadReleaseModalProps> = ({
                       Cover Artwork Upload (Square JPG/JPEG or PNG)
                     </h3>
                     <p className="text-xs text-neutral-400">
-                      Must be an actual square image between 3000×3000 and 4000×4000 pixels.
+                      Must be exactly 1500×1500 pixels.
                     </p>
                   </div>
 
@@ -2122,12 +2060,12 @@ export const UploadReleaseModal: React.FC<UploadReleaseModalProps> = ({
                   <div className="flex items-center justify-between">
                     <div>
                       <h3 className="text-sm font-bold text-white mb-0.5 font-['Space_Grotesk']">
-                        Master Audio Track Upload (MP3 Only)
+                        Track Metadata
                       </h3>
                       <p className="text-xs text-neutral-400">
                         {releaseType === 'EP' || releaseType === 'Album'
-                          ? 'For Episode / Album releases, specify artist information and a lossless audio master for every song.'
-                          : 'Upload your MP3 audio master file.'}
+                          ? 'For EP and Album releases, enter each track title and its artist information.'
+                          : 'Enter the track title and metadata. Audio files are not uploaded through this form.'}
                       </p>
                     </div>
 
@@ -2374,101 +2312,7 @@ export const UploadReleaseModal: React.FC<UploadReleaseModalProps> = ({
 
                           </>)}
 
-                        {/* Dedicated Master Audio Upload Area */}
-                        <div>
-                          <label className="block text-[11px] font-semibold text-neutral-300 mb-1.5 flex items-center justify-between">
-                            <span className="flex items-center gap-1.5">
-                              <Music className="w-3.5 h-3.5 text-red-500" />
-                              <span>Master Audio Track (.mp3 only)</span>
-                              <span className="text-red-500">*</span>
-                            </span>
-                            <span className="text-[10px] font-mono text-neutral-500">
-                              MP3 · Max 100MB
-                            </span>
-                          </label>
-
-                          {!track.fileUrl ? (
-                            <label className="flex items-center justify-center gap-3 p-4 border-2 border-dashed border-neutral-800 hover:border-red-500/60 bg-neutral-950/80 rounded-xl cursor-pointer transition-all group">
-                              <div className="w-8 h-8 rounded-full bg-red-950/60 border border-red-800/80 flex items-center justify-center text-red-400 group-hover:scale-105 transition-transform shrink-0">
-                                <Upload className="w-4 h-4" />
-                              </div>
-                              <div className="text-left flex-1 min-w-0">
-                                <span className="text-xs font-bold text-white block group-hover:text-red-400 transition-colors">
-                                  {track.filename
-                                    ? `Selected: ${track.filename}`
-                                    : 'Click to select or drop MP3 audio file'}
-                                </span>
-                                <span className="text-[11px] text-neutral-400 block mt-0.5">
-                                  Only .mp3 master audio files are accepted.
-                                </span>
-                              </div>
-                              <input
-                                type="file"
-                                accept=".mp3,audio/mpeg,audio/mp3"
-                                onChange={(e) => handleTrackFileChange(idx, e)}
-                                className="hidden"
-                              />
-                            </label>
-                          ) : (
-                            <div className="bg-neutral-950 border border-neutral-800 rounded-xl p-3.5 space-y-2.5">
-                              <div className="flex items-center justify-between gap-2">
-                                <div className="flex items-center gap-2 min-w-0">
-                                  <span className="inline-flex items-center gap-1 px-2.5 py-0.5 bg-emerald-950 border border-emerald-800 text-emerald-300 text-xs font-semibold rounded-md shrink-0">
-                                    <CheckCircle2 className="w-3.5 h-3.5" />
-                                    <span>MP3 Audio Ready</span>
-                                  </span>
-                                  <span className="text-xs font-mono text-neutral-200 truncate">
-                                    {track.filename}
-                                  </span>
-                                </div>
-                                <label className="text-xs text-neutral-400 hover:text-white px-2 py-1 bg-neutral-900 border border-neutral-800 rounded-lg cursor-pointer transition-colors shrink-0">
-                                  <span>Replace</span>
-                                  <input
-                                    type="file"
-                                    accept=".mp3,audio/mpeg,audio/mp3"
-                                    onChange={(e) => handleTrackFileChange(idx, e)}
-                                    className="hidden"
-                                  />
-                                </label>
-                              </div>
-
-                              <AudioPlayer
-                                src={track.fileUrl}
-                                title={track.title || track.filename || 'Track Preview'}
-                                version={track.version}
-                                compact={true}
-                              />
-                            </div>
-                          )}
-                        </div>
-
-                        {/* Upload Status & Preview Player */}
-                        <div className="space-y-2 pt-1">
-                          {track.uploading && (
-                            <div className="text-xs text-amber-400 font-mono flex items-center gap-2 animate-pulse">
-                              <div className="w-3 h-3 border-2 border-amber-400 border-t-transparent rounded-full animate-spin" />
-                              <span>Uploading lossless audio file to server...</span>
-                            </div>
-                          )}
-
-                          {track.uploadedSuccess && track.fileUrl && (
-                            <div className="space-y-2">
-                              <div className="flex items-center justify-between text-xs">
-                                <span className="text-emerald-400 font-semibold flex items-center gap-1.5">
-                                  <CheckCircle2 className="w-3.5 h-3.5" />
-                                  <span>Lossless audio master uploaded successfully</span>
-                                </span>
-                                <button
-                                  type="button"
-                                  onClick={() => handleRemoveTrackFile(idx)}
-                                  className="text-[11px] text-neutral-400 hover:text-red-400 transition-colors cursor-pointer"
-                                >
-                                  Replace file
-                                </button>
-                              </div>
-                            </div>
-                          )}
-                        </div>
+                        {/* No audio file upload is collected in this submission form. */}
 
                         {/* Explicit toggle */}
                         <div className="pt-1">
@@ -2500,7 +2344,7 @@ export const UploadReleaseModal: React.FC<UploadReleaseModalProps> = ({
                       Final Release Confirmation
                     </h3>
                     <p className="text-xs text-neutral-400">
-                      Carefully review your release metadata, cover artwork, and audio files before clicking{' '}
+                      Carefully review your release metadata and cover artwork before clicking{' '}
                       <strong>{editingRelease ? 'RESUBMIT CORRECTED RELEASE' : 'SUBMIT RELEASE'}</strong>.
                     </p>
                   </div>
@@ -2562,7 +2406,7 @@ export const UploadReleaseModal: React.FC<UploadReleaseModalProps> = ({
 
                       <div>
                         <span className="text-[10px] font-mono text-neutral-500 uppercase block">
-                          Tracklist ({tracks.length} lossless audio master(s))
+                          Tracklist ({tracks.length} track metadata item(s))
                         </span>
                         <ul className="text-neutral-300 space-y-1 pt-1 max-h-36 overflow-y-auto">
                           {tracks.map((t, idx) => (
@@ -2612,8 +2456,7 @@ export const UploadReleaseModal: React.FC<UploadReleaseModalProps> = ({
                         className="mt-0.5 rounded border-neutral-800 text-red-600 cursor-pointer"
                       />
                       <label htmlFor="confirmAccuracy" className="text-xs text-neutral-200 cursor-pointer">
-                        <strong>I hereby certify and confirm:</strong> All audio files are finalized MP3 masters
-                        masters, cover artwork is square 1:1 original art, artist links are accurate, and I own
+                        <strong>I hereby certify and confirm:</strong> I have finalized the audio masters for delivery separately, cover artwork is exactly 1500×1500 original art, artist links are accurate, and I own
                         or control 100% of the distribution and master rights.
                       </label>
                     </div>

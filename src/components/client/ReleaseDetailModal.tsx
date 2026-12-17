@@ -499,13 +499,13 @@ export const ReleaseDetailModal: React.FC<ReleaseDetailModalProps> = ({
             <div className="flex items-center justify-between">
               <h3 className="text-sm font-bold text-white font-['Space_Grotesk'] flex items-center gap-2">
                 <Music className="w-4 h-4 text-red-500" />
-                <span>Uploaded Lossless Master Tracks ({release.tracks.length})</span>
+                <span>Track Metadata ({release.tracks.length})</span>
               </h3>
-              <span className="text-xs font-mono text-neutral-400">Audio Preview & Downloads</span>
+              <span className="text-xs font-mono text-neutral-400">Audio masters are delivered separately</span>
             </div>
 
             {/* In-browser Audio Player for selected track */}
-            {activeTrack && (
+            {activeTrack?.fileUrl && (
               <AudioPlayer
                 src={activeTrack.fileUrl}
                 title={activeTrack.title}
@@ -537,29 +537,31 @@ export const ReleaseDetailModal: React.FC<ReleaseDetailModalProps> = ({
                           </span>
                         )}
                       </div>
-                      <span className="text-[10px] text-neutral-400 font-mono">{t.version || 'Original Mix'} · {t.filename}</span>
+                      <span className="text-[10px] text-neutral-400 font-mono">{t.version || 'Original Mix'}{t.filename ? ` · ${t.filename}` : ' · Metadata only'}</span>
                     </div>
                   </div>
 
                   <div className="flex items-center gap-3 text-xs">
-                    {/* Individual Master Download Button */}
-                    <button
-                      type="button"
-                      onClick={(e) => {
-                        e.stopPropagation();
-                        handleDownload('track', t.id, t.filename || `${release.refNumber}-${t.trackNumber}-${t.title}.mp3`);
-                      }}
-                      disabled={downloadingAsset === t.id}
-                      className="px-2.5 py-1.5 bg-neutral-900 hover:bg-neutral-800 border border-neutral-700 hover:border-neutral-600 text-neutral-200 hover:text-white text-[11px] font-semibold rounded-lg flex items-center gap-1.5 transition-colors cursor-pointer disabled:opacity-50"
-                      title="Download lossless master audio"
-                    >
-                      {downloadingAsset === t.id ? (
-                        <div className="w-3 h-3 border-2 border-red-500 border-t-transparent rounded-full animate-spin" />
-                      ) : (
-                        <Download className="w-3 h-3 text-red-500" />
-                      )}
-                      <span>{downloadingAsset === t.id ? 'Securing...' : 'Download Master'}</span>
-                    </button>
+                    {/* Master download is shown only when an audio asset actually exists. */}
+                    {t.fileUrl && (
+                      <button
+                        type="button"
+                        onClick={(e) => {
+                          e.stopPropagation();
+                          handleDownload('track', t.id, t.filename || `${release.refNumber}-${t.trackNumber}-${t.title}.mp3`);
+                        }}
+                        disabled={downloadingAsset === t.id}
+                        className="px-2.5 py-1.5 bg-neutral-900 hover:bg-neutral-800 border border-neutral-700 hover:border-neutral-600 text-neutral-200 hover:text-white text-[11px] font-semibold rounded-lg flex items-center gap-1.5 transition-colors cursor-pointer disabled:opacity-50"
+                        title="Download master audio"
+                      >
+                        {downloadingAsset === t.id ? (
+                          <div className="w-3 h-3 border-2 border-red-500 border-t-transparent rounded-full animate-spin" />
+                        ) : (
+                          <Download className="w-3 h-3 text-red-500" />
+                        )}
+                        <span>{downloadingAsset === t.id ? 'Securing...' : 'Download Master'}</span>
+                      </button>
+                    )}
 
                     <button
                       type="button"

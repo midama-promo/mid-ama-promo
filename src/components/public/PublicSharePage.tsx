@@ -237,14 +237,14 @@ export const PublicSharePage: React.FC<PublicSharePageProps> = ({ refNumber, onB
             <div className="flex items-center justify-between">
               <h3 className="text-lg font-bold text-white font-['Space_Grotesk'] flex items-center gap-2">
                 <Music className="w-5 h-5 text-red-500" />
-                <span>Audio Stream Preview</span>
+                <span>Track Metadata</span>
               </h3>
               <span className="text-xs font-mono text-neutral-400">
-                {release.tracks.length} Master Track(s)
+                {release.tracks.length} Track(s)
               </span>
             </div>
 
-            {activeTrack && (
+            {activeTrack?.fileUrl && (
               <AudioPlayer
                 src={activeTrack.fileUrl}
                 title={activeTrack.title}

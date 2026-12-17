@@ -20,6 +20,7 @@ import { ReleasesShowcase } from './components/public/ReleasesShowcase';
 
 // Modals & Dashboards
 import { AuthModal, AuthTabMode } from './components/auth/AuthModal';
+import { UploadReleaseModal } from './components/client/UploadReleaseModal';
 import { ReleaseDetailModal } from './components/client/ReleaseDetailModal';
 import { ClientDashboard } from './components/client/ClientDashboard';
 import { AdminDashboard } from './components/admin/AdminDashboard';
@@ -77,6 +78,8 @@ function MainContent() {
   // Modals state
   const [isAuthOpen, setIsAuthOpen] = useState(false);
   const [authTab, setAuthTab] = useState<AuthTabMode>('signin');
+  const [isUploadOpen, setIsUploadOpen] = useState(false);
+  const [latestSubmittedRelease, setLatestSubmittedRelease] = useState<Release | null>(null);
   const [selectedRelease, setSelectedRelease] = useState<Release | null>(null);
   const [isNotificationsOpen, setIsNotificationsOpen] = useState(false);
 
@@ -199,10 +202,19 @@ function MainContent() {
     return (
       <>
         <ClientDashboard
+          onOpenUpload={() => setIsUploadOpen(true)}
+          newlyCreatedRelease={latestSubmittedRelease}
           onSelectRelease={(rel) => setSelectedRelease(rel)}
           onOpenSharePage={handleOpenShare}
           onOpenNotifications={() => setIsNotificationsOpen(true)}
           onGoHome={() => setCurrentView('public')}
+        />
+
+        {/* Audio Release Submission Window */}
+        <UploadReleaseModal
+          isOpen={isUploadOpen}
+          onClose={() => setIsUploadOpen(false)}
+          onSuccess={(newRelease) => setLatestSubmittedRelease(newRelease)}
         />
 
         {/* Release Detail View */}

@@ -1,5 +1,5 @@
 import React, { useEffect, useState } from 'react';
-import { X, Save, UploadCloud, Music2, Image as ImageIcon, Loader2 } from 'lucide-react';
+import { X, Save, Image as ImageIcon, Loader2 } from 'lucide-react';
 import { User } from '../../types';
 import { api } from '../../services/api';
 
@@ -37,11 +37,10 @@ export const CatalogueEntryModal: React.FC<CatalogueEntryModalProps> = ({
   const [pLine] = useState(currentCopyright);
   const [previousReleaseDetails, setPreviousReleaseDetails] = useState('');
   const [notes, setNotes] = useState('');
-  const [distributionStatus, setDistributionStatus] = useState('Not Queued');
+  const [distributionStatus, setDistributionStatus] = useState('Processing');
   const [distributionNote, setDistributionNote] = useState('');
+  const [preSaveUrl, setPreSaveUrl] = useState('');
   const [artwork, setArtwork] = useState<File | null>(null);
-  const [track, setTrack] = useState<File | null>(null);
-  const [document, setDocument] = useState<File | null>(null);
   const [busy, setBusy] = useState(false);
   const [uploading, setUploading] = useState('');
   const [error, setError] = useState<string | null>(null);
@@ -66,11 +65,10 @@ export const CatalogueEntryModal: React.FC<CatalogueEntryModalProps> = ({
     setRoyaltyAmount(Number(entry?.royaltyAmount || 0).toFixed(2));
     setPreviousReleaseDetails(entry?.previousReleaseDetails || entry?.release?.previousReleaseDetails || '');
     setNotes(entry?.notes || '');
-    setDistributionStatus(entry?.distributionStatus || 'Not Queued');
+    setDistributionStatus(entry?.distributionStatus || 'Processing');
     setDistributionNote(entry?.distributionNote || '');
+    setPreSaveUrl(entry?.preSaveUrl || '');
     setArtwork(null);
-    setTrack(null);
-    setDocument(null);
   }, [isOpen, entry, initialClientId]);
 
   if (!isOpen) return null;
@@ -84,17 +82,26 @@ export const CatalogueEntryModal: React.FC<CatalogueEntryModalProps> = ({
       if (!clientId) throw new Error('Select a registered client.');
       if (!title.trim()) throw new Error('Song title is required.');
       if (!primaryArtists.trim()) throw new Error('At least one artist name is required.');
+      if (!artwork && !entry?.artworkUrl) throw new Error('Upload the 1500×1500 cover artwork for this catalogue record.');
       if (!catalogueReleaseDate) throw new Error('Original release date is required.');
       const normalizedRoyalty = Number(royaltyAmount);
       if (!Number.isFinite(normalizedRoyalty) || normalizedRoyalty < 0) throw new Error('Enter a valid royalty amount.');
 
       let artworkData: any = {};
-      let trackData: any[] = [];
-      let documentData: any[] = [];
 
       if (artwork) {
+        const imageDimensions = await new Promise<{ width: number; height: number }>((resolve, reject) => {
+          const image = new Image();
+          const objectUrl = URL.createObjectURL(artwork);
+          image.onload = () => { URL.revokeObjectURL(objectUrl); resolve({ width: image.width, height: image.height }); };
+          image.onerror = () => { URL.revokeObjectURL(objectUrl); reject(new Error('Could not read the selected cover artwork.')); };
+          image.src = objectUrl;
+        });
+        if (imageDimensions.width !== 1500 || imageDimensions.height !== 1500) {
+          throw new Error(`Cover artwork must be exactly 1500×1500 pixels (selected: ${imageDimensions.width}×${imageDimensions.height}px).`);
+        }
         setUploading('Uploading artwork...');
-        const result = await api.uploadArtwork(artwork);
+        const result = await api.uploadArtwork(artwork, imageDimensions);
         artworkData = {
           artworkUrl: result.fileUrl,
           artworkFilename: result.filename,
@@ -102,32 +109,7 @@ export const CatalogueEntryModal: React.FC<CatalogueEntryModalProps> = ({
           artworkDimensions: result.dimensions,
         };
       }
-      if (track) {
-        setUploading('Uploading master audio...');
-        const result = await api.uploadAudio(track);
-        trackData = [{
-          trackNumber: 1,
-          title: title.trim(),
-          version: 'Original Mix',
-          ...result,
-          fileSize: result.fileSize,
-          isrc: isrc.trim(),
-          explicit: false,
-        }];
-      }
-      if (document) {
-        setUploading('Uploading supporting document...');
-        const result = await api.uploadDocument(document);
-        documentData = [{
-          id: `doc_${Date.now()}`,
-          title: document.name,
-          filename: result.filename,
-          storedFilename: result.storedFilename,
-          fileUrl: result.fileUrl,
-          fileSize: result.fileSize,
-          uploadedAt: new Date().toISOString(),
-        }];
-      }
+
 
       setUploading('Saving catalogue record...');
       const payload: Record<string, any> = {
@@ -153,10 +135,9 @@ export const CatalogueEntryModal: React.FC<CatalogueEntryModalProps> = ({
         notes: notes.trim(),
         distributionStatus,
         distributionNote: distributionNote.trim(),
+        preSaveUrl: preSaveUrl.trim(),
         ...(artwork ? artworkData : {}),
-        ...(trackData.length ? { tracks: trackData } : {}),
-        ...(documentData.length ? { documents: documentData } : {}),
-      };
+              };
 
       const result = entry
         ? await api.updateCatalogueEntry(entry.id, payload)
@@ -177,7 +158,7 @@ export const CatalogueEntryModal: React.FC<CatalogueEntryModalProps> = ({
         <div className="sticky top-0 z-10 bg-neutral-950/95 backdrop-blur border-b border-neutral-800 p-5 flex items-center justify-between">
           <div>
             <h2 className="text-lg font-bold text-white">{entry ? 'Edit Catalogue Record' : 'Create Catalogue Record'}</h2>
-            <p className="text-xs text-neutral-500 mt-1">Add a previously released song, its release date and royalty amount. Artwork and MP3 are optional.</p>
+            <p className="text-xs text-neutral-500 mt-1">Add a catalogue record and its release metadata. Upload cover artwork only; no MP3 is required.</p>
           </div>
           <button onClick={onClose} className="p-2 rounded-xl text-neutral-400 hover:text-white hover:bg-neutral-900"><X className="w-5 h-5" /></button>
         </div>
@@ -210,15 +191,14 @@ export const CatalogueEntryModal: React.FC<CatalogueEntryModalProps> = ({
             <label className="space-y-2"><span className="label">P-Line (fixed)</span><input value={pLine} readOnly className="field opacity-80 cursor-not-allowed" /></label>
           </section>
 
-          <section className="grid grid-cols-1 md:grid-cols-3 gap-4">
-            <label className="space-y-2"><span className="label">Cover Artwork (optional)</span><div className="filebox"><ImageIcon className="w-4 h-4" /><input type="file" accept="image/jpeg,image/png" onChange={e => setArtwork(e.target.files?.[0] || null)} />{artwork?.name || (entry?.artworkFilename ? `Current: ${entry.artworkFilename}` : 'Choose image')}</div></label>
-            <label className="space-y-2"><span className="label">Master MP3 (optional)</span><div className="filebox"><Music2 className="w-4 h-4" /><input type="file" accept="audio/mpeg,audio/mp3,.mp3" onChange={e => setTrack(e.target.files?.[0] || null)} />{track?.name || (entry?.tracks?.[0]?.filename ? `Current: ${entry.tracks[0].filename}` : 'Choose MP3')}</div></label>
-            <label className="space-y-2"><span className="label">Supporting Document</span><div className="filebox"><UploadCloud className="w-4 h-4" /><input type="file" accept=".pdf,.doc,.docx,.txt,.csv,.rtf" onChange={e => setDocument(e.target.files?.[0] || null)} />{document?.name || 'Optional document'}</div></label>
+          <section className="grid grid-cols-1 md:grid-cols-1 gap-4">
+            <label className="space-y-2"><span className="label">Cover Artwork (1500 × 1500 px)</span><div className="filebox"><ImageIcon className="w-4 h-4" /><input type="file" accept="image/jpeg,image/png" onChange={e => setArtwork(e.target.files?.[0] || null)} />{artwork?.name || (entry?.artworkFilename ? `Current: ${entry.artworkFilename}` : 'Choose image')}</div><span className="text-[10px] text-neutral-500">Exactly 1500 × 1500 pixels. No audio file upload.</span></label>
           </section>
 
           <section className="grid grid-cols-1 md:grid-cols-2 gap-4">
-            <label className="space-y-2"><span className="label">Distribution Status</span><select value={distributionStatus} onChange={e => setDistributionStatus(e.target.value)} className="field"><option>Not Queued</option><option>Ready for SoundBlast</option><option>Submitted to SoundBlast</option><option>Distributed</option><option>Rejected</option></select></label>
+            <label className="space-y-2"><span className="label">Distribution Status</span><select value={distributionStatus} onChange={e => setDistributionStatus(e.target.value)} className="field"><option>Delivered</option><option>Processing</option><option>Rejected</option></select></label>
             <label className="space-y-2"><span className="label">Distribution Note</span><input value={distributionNote} onChange={e => setDistributionNote(e.target.value)} className="field" /></label>
+            <label className="space-y-2 md:col-span-2"><span className="label">Pre-save / Smartlink URL</span><input type="url" value={preSaveUrl} onChange={e => setPreSaveUrl(e.target.value)} placeholder="https://..." className="field" /></label>
             <label className="space-y-2 md:col-span-2"><span className="label">Previous Release Details</span><textarea value={previousReleaseDetails} onChange={e => setPreviousReleaseDetails(e.target.value)} rows={3} className="field resize-y" placeholder="Original distributor, previous release date, catalogue number, etc." /></label>
             <label className="space-y-2 md:col-span-2"><span className="label">Internal Notes</span><textarea value={notes} onChange={e => setNotes(e.target.value)} rows={3} className="field resize-y" /></label>
           </section>
